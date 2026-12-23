@@ -22,12 +22,19 @@ import com.powerboot.app.core.FlashStage
 import com.powerboot.app.core.Formatters
 import com.powerboot.app.core.ImageTooLargeException
 import com.powerboot.app.core.VerificationException
+import com.powerboot.app.core.VentoyFit
+import com.powerboot.app.core.VentoyInstallResult
+import com.powerboot.app.core.VentoyInstaller
+import com.powerboot.app.core.VentoyPartitionStyle
+import com.powerboot.app.core.VentoyProgress
+import com.powerboot.app.core.VentoyStage
 import com.powerboot.app.data.DriveProbe
 import com.powerboot.app.data.ImageRepository
 import com.powerboot.app.data.MassStorageBlockDevice
 import com.powerboot.app.data.UsbDriveRepository
 import com.powerboot.app.data.UsbMassStorageException
 import com.powerboot.app.data.UsbPermissionMissingException
+import com.powerboot.app.data.VentoyAssets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,6 +60,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val usbRepo = UsbDriveRepository(application)
     private val imageRepo = ImageRepository(application)
     private val flashEngine = FlashEngine()
+    private val ventoyInstaller = VentoyInstaller()
     private val permissionAction = "${application.packageName}.action.USB_PERMISSION"
 
     private val _state = MutableStateFlow(
@@ -75,6 +83,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     @Volatile
     private var lastStageLogged: FlashStage? = null
+
+    @Volatile
+    private var lastVentoyStageLogged: VentoyStage? = null
 
     private val logTimeFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).withZone(ZoneId.systemDefault())
@@ -156,7 +167,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Drive discovery and USB permission
     // ---------------------------------------------------------------------------------------------
 
-    private fun isFlashing(): Boolean = state.value.operation is FlashOperationUi.Running
+    private fun isFlashing(): Boolean = state.value.isRunning
 
     private fun describeDeviceName(device: UsbDevice): String =
         device.productName?.trim()?.takeIf { it.isNotBlank() }
@@ -427,6 +438,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(clearTailSignatures = enabled) }
     }
 
+    fun setMode(mode: FlashMode) {
+        if (state.value.operation !is FlashOperationUi.Idle || state.value.mode == mode) return
+        _state.update { it.copy(mode = mode) }
+        addLog(
+            LogLevel.INFO,
+            when (mode) {
+                FlashMode.SINGLE_IMAGE -> "Write mode: Single image (raw image / hybrid ISO write)."
+                FlashMode.VENTOY -> "Write mode: Ventoy multi-ISO (Ventoy ${VentoyAssets.VERSION})."
+            },
+        )
+    }
+
+    fun setVentoyStyle(style: VentoyPartitionStyle) {
+        if (state.value.operation !is FlashOperationUi.Idle || state.value.ventoyStyle == style) return
+        _state.update { it.copy(ventoyStyle = style) }
+        addLog(LogLevel.INFO, "Ventoy partition style: ${style.title}.")
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Flashing
     // ---------------------------------------------------------------------------------------------
@@ -444,13 +473,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val drive = snapshot.selectedDrive ?: return
-        val image = snapshot.image ?: return
         val probe = drive.probe ?: return
-        val uri = selectedImageUri ?: return
         val device = usbDevices[drive.deviceId] ?: run {
             showMessage("The selected drive is no longer connected. Scan again.")
             return
         }
+        if (snapshot.mode == FlashMode.VENTOY) {
+            startVentoyInstall(snapshot, drive, probe, device)
+            return
+        }
+        val image = snapshot.image ?: return
+        val uri = selectedImageUri ?: return
 
         val precomputedHash = (snapshot.checksum as? ChecksumUi.Ready)?.sha256
         checksumJob?.cancel()
@@ -522,6 +555,201 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cancelRequested.set(false)
             }
         }
+    }
+
+    private fun startVentoyInstall(
+        snapshot: PowerBootUiState,
+        drive: DriveUi,
+        probe: DriveProbe,
+        device: UsbDevice,
+    ) {
+        val style = snapshot.ventoyStyle
+        val fit = VentoyInstaller.fit(probe.capacityBytes, probe.blockSize, style)
+        if (fit !is VentoyFit.Ready) {
+            showMessage((fit as VentoyFit.NotReady).reason)
+            return
+        }
+        val layout = fit.layout
+        checksumJob?.cancel()
+        checksumJob = null
+        cancelRequested.set(false)
+        flashStartedAtNanos = System.nanoTime()
+        lastVentoyStageLogged = VentoyStage.PREPARING
+        _state.update { current ->
+            current.copy(
+                tab = AppTab.CREATE,
+                operation = FlashOperationUi.RunningVentoy(
+                    driveName = drive.displayName,
+                    driveCapacityBytes = probe.capacityBytes,
+                    partitionStyle = style,
+                    stage = VentoyStage.PREPARING,
+                    overallFraction = 0f,
+                    stageDoneBytes = 0L,
+                    stageTotalBytes = 1L,
+                    speedBytesPerSecond = 0L,
+                    etaSeconds = null,
+                    elapsedMillis = 0L,
+                    isCancelling = false,
+                    dataPartitionBytes = layout.part1SectorCount * VentoyInstaller.SECTOR_SIZE,
+                    efiPartitionBytes = layout.part2SectorCount * VentoyInstaller.SECTOR_SIZE,
+                ),
+                checksum = if (current.checksum is ChecksumUi.Computing) ChecksumUi.None else current.checksum,
+            )
+        }
+        addLog(
+            LogLevel.INFO,
+            "Ventoy install started: Ventoy ${VentoyAssets.VERSION}, ${style.title}, " +
+                "data partition ${Formatters.bytes(layout.part1SectorCount * VentoyInstaller.SECTOR_SIZE)} (exFAT), " +
+                "VTOYEFI ${Formatters.bytes(layout.part2SectorCount * VentoyInstaller.SECTOR_SIZE)} → " +
+                "${drive.displayName} (${Formatters.bytes(probe.capacityBytes)}).",
+        )
+
+        flashJob = viewModelScope.launch {
+            val installScope = this
+            var openedDevice: MassStorageBlockDevice? = null
+            try {
+                val payload = withContext(Dispatchers.IO) {
+                    VentoyAssets.load(getApplication<Application>().assets)
+                }
+                if (!installScope.isActive) return@launch
+                addLog(LogLevel.INFO, "Bundled Ventoy ${payload.version} files passed SHA-256 verification.")
+                val result: VentoyInstallResult = withContext(Dispatchers.IO) {
+                    val opened = usbRepo.openForFlashing(device)
+                    openedDevice = opened
+                    opened.use { block ->
+                        ventoyInstaller.install(
+                            device = block,
+                            bootImg = payload.bootImg,
+                            coreImg = payload.coreImg,
+                            ventoyDiskImg = payload.ventoyDiskImg,
+                            style = style,
+                            isCancelled = { cancelRequested.get() || !installScope.isActive },
+                            onProgress = ::onVentoyProgress,
+                        )
+                    }
+                }
+                if (!installScope.isActive) return@launch
+                handleVentoySuccess(result, drive, probe)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!installScope.isActive) return@launch
+                handleVentoyFailure(e, drive, style)
+            } finally {
+                runCatching { openedDevice?.close() }
+                cancelRequested.set(false)
+            }
+        }
+    }
+
+    private fun onVentoyProgress(progress: VentoyProgress) {
+        val elapsedMillis = ((System.nanoTime() - flashStartedAtNanos).coerceAtLeast(0L)) / 1_000_000L
+        if (progress.stage != lastVentoyStageLogged) {
+            lastVentoyStageLogged = progress.stage
+            when (progress.stage) {
+                VentoyStage.PREPARING -> Unit
+                VentoyStage.PARTITION_TABLE -> addLog(LogLevel.INFO, "Ventoy: writing partition table and boot code…")
+                VentoyStage.BOOTLOADER -> addLog(LogLevel.INFO, "Ventoy: installing the GRUB core image…")
+                VentoyStage.DATA_PARTITION -> addLog(LogLevel.INFO, "Ventoy: formatting the exFAT data partition (label Ventoy)…")
+                VentoyStage.EFI_PARTITION -> addLog(LogLevel.INFO, "Ventoy: writing the 32 MB VTOYEFI boot partition…")
+                VentoyStage.VERIFY -> addLog(LogLevel.INFO, "Ventoy: syncing and verifying the written sectors…")
+            }
+        }
+        _state.update { current ->
+            val running = current.operation as? FlashOperationUi.RunningVentoy ?: return@update current
+            current.copy(
+                operation = running.copy(
+                    stage = progress.stage,
+                    overallFraction = progress.overallFraction,
+                    stageDoneBytes = progress.stageDoneBytes,
+                    stageTotalBytes = progress.stageTotalBytes,
+                    speedBytesPerSecond = progress.speedBytesPerSecond,
+                    etaSeconds = progress.etaSeconds,
+                    elapsedMillis = elapsedMillis,
+                ),
+            )
+        }
+    }
+
+    private fun handleVentoySuccess(result: VentoyInstallResult, drive: DriveUi, probe: DriveProbe) {
+        _state.update {
+            it.copy(
+                operation = FlashOperationUi.SucceededVentoy(
+                    driveName = drive.displayName,
+                    driveCapacityBytes = probe.capacityBytes,
+                    partitionStyle = result.style,
+                    dataPartitionBytes = result.dataPartitionBytes,
+                    efiPartitionBytes = result.efiPartitionBytes,
+                    ventoyVersion = VentoyAssets.VERSION,
+                    durationMillis = result.durationMillis,
+                    averageBytesPerSecond = result.averageBytesPerSecond,
+                ),
+            )
+        }
+        addLog(
+            LogLevel.SUCCESS,
+            "Ventoy drive ready: Ventoy ${VentoyAssets.VERSION}, ${result.style.title}, data partition " +
+                "${Formatters.bytes(result.dataPartitionBytes)} (exFAT), VTOYEFI ${Formatters.bytes(result.efiPartitionBytes)}. " +
+                "Completed in ${Formatters.duration(result.durationMillis)} at ${Formatters.speed(result.averageBytesPerSecond)}; " +
+                "written sectors verified.",
+        )
+    }
+
+    private fun handleVentoyFailure(error: Throwable, drive: DriveUi, style: VentoyPartitionStyle) {
+        val failure: FlashOperationUi.FailedVentoy = when (error) {
+            is FlashCancelledException -> FlashOperationUi.FailedVentoy(
+                driveName = drive.displayName,
+                partitionStyle = style,
+                title = "Ventoy install stopped",
+                message = "The install was stopped before it finished. The drive may be partially overwritten and " +
+                    "isn't ready to use. Reconnect it and install Ventoy again before booting from it.",
+                cancelledByUser = true,
+            )
+
+            is UsbMassStorageException -> {
+                val title = when (error.sense?.key) {
+                    0x7 -> "Drive is write-protected"
+                    0x2, 0x3 -> "Drive error"
+                    else -> "Ventoy install couldn't finish"
+                }
+                val hint = when (error.sense?.key) {
+                    0x7 -> "Remove the write protection or use a different drive."
+                    0x3 -> "The drive reported a medium error and may be failing. Try another drive."
+                    else -> ""
+                }
+                FlashOperationUi.FailedVentoy(
+                    driveName = drive.displayName,
+                    partitionStyle = style,
+                    title = title,
+                    message = listOfNotNull(error.message, hint.takeIf { it.isNotBlank() }).joinToString(" "),
+                    cancelledByUser = false,
+                )
+            }
+
+            is FlashException -> FlashOperationUi.FailedVentoy(
+                driveName = drive.displayName,
+                partitionStyle = style,
+                title = "Ventoy install failed",
+                message = error.message ?: "The Ventoy layout could not be written.",
+                cancelledByUser = false,
+                technicalDetail = error.cause?.message,
+            )
+
+            else -> FlashOperationUi.FailedVentoy(
+                driveName = drive.displayName,
+                partitionStyle = style,
+                title = "Ventoy install couldn't finish",
+                message = error.message?.takeIf { it.isNotBlank() }
+                    ?: "An unexpected error interrupted the install. Reconnect the drive and try again.",
+                cancelledByUser = false,
+                technicalDetail = error.javaClass.simpleName,
+            )
+        }
+        _state.update { it.copy(operation = failure) }
+        addLog(
+            if (failure.cancelledByUser) LogLevel.WARN else LogLevel.ERROR,
+            "${failure.title}: ${failure.technicalDetail?.let { detail -> "$detail " }.orEmpty()}${failure.message}",
+        )
     }
 
     private fun onFlashProgress(progress: FlashProgress) {
@@ -670,14 +898,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestStopFlash() {
-        val running = state.value.operation as? FlashOperationUi.Running ?: return
-        if (running.isCancelling) return
+        val activeOperation = state.value.operation
+        val alreadyCancelling = when (activeOperation) {
+            is FlashOperationUi.Running -> activeOperation.isCancelling
+            is FlashOperationUi.RunningVentoy -> activeOperation.isCancelling
+            else -> return
+        }
+        if (alreadyCancelling) return
         cancelRequested.set(true)
         _state.update { current ->
-            val active = current.operation as? FlashOperationUi.Running ?: return@update current
-            current.copy(operation = active.copy(isCancelling = true))
+            when (val active = current.operation) {
+                is FlashOperationUi.Running -> current.copy(operation = active.copy(isCancelling = true))
+                is FlashOperationUi.RunningVentoy -> current.copy(operation = active.copy(isCancelling = true))
+                else -> current
+            }
         }
-        addLog(LogLevel.WARN, "Stop requested. Finishing the current transfer, then syncing the drive…")
+        addLog(LogLevel.WARN, "Stop requested. Finishing the current write, then syncing the drive…")
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -704,8 +940,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun backToSetupFromResult() {
         when (state.value.operation) {
-            is FlashOperationUi.Succeeded -> flashAnother()
-            is FlashOperationUi.Failed -> {
+            is FlashOperationUi.Succeeded, is FlashOperationUi.SucceededVentoy -> flashAnother()
+            is FlashOperationUi.Failed, is FlashOperationUi.FailedVentoy -> {
                 _state.update { it.copy(operation = FlashOperationUi.Idle, tab = AppTab.CREATE) }
                 refreshDrives(preferredDeviceId = state.value.selectedDriveId)
             }

@@ -11,7 +11,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.powerboot.app.ui.FlashOperationUi
 import com.powerboot.app.ui.MainViewModel
 import com.powerboot.app.ui.theme.PowerBootTheme
 
@@ -26,7 +25,7 @@ class MainActivity : ComponentActivity() {
             PowerBootTheme {
                 val viewModel: MainViewModel = viewModel()
                 val state by viewModel.state.collectAsStateWithLifecycle()
-                val isFlashing = state.operation is FlashOperationUi.Running
+                val isFlashing = state.isRunning
                 DisposableEffect(isFlashing) {
                     if (isFlashing) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -42,4 +41,3 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-

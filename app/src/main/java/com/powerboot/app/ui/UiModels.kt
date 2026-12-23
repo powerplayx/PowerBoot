@@ -4,6 +4,10 @@ import com.powerboot.app.core.FlashStage
 import com.powerboot.app.core.Formatters
 import com.powerboot.app.core.ImageAnalysis
 import com.powerboot.app.core.ImageKind
+import com.powerboot.app.core.VentoyFit
+import com.powerboot.app.core.VentoyInstaller
+import com.powerboot.app.core.VentoyPartitionStyle
+import com.powerboot.app.core.VentoyStage
 import com.powerboot.app.data.DriveProbe
 
 enum class AppTab(val label: String) {
@@ -13,6 +17,19 @@ enum class AppTab(val label: String) {
 }
 
 enum class LogLevel { INFO, SUCCESS, WARN, ERROR }
+
+enum class FlashMode(val title: String, val tagline: String, val description: String) {
+    SINGLE_IMAGE(
+        title = "Single image",
+        tagline = "DIRECT WRITE",
+        description = "One ISO or IMG written directly to the drive. Best for a single boot image.",
+    ),
+    VENTOY(
+        title = "Ventoy multi-ISO",
+        tagline = "ONE DRIVE · MANY ISOS",
+        description = "Install Ventoy once, then add as many ISOs as you like and pick one at boot.",
+    ),
+}
 
 data class LogEntry(
     val id: Long,
@@ -102,6 +119,42 @@ sealed interface FlashOperationUi {
         val cancelledByUser: Boolean,
         val technicalDetail: String? = null,
     ) : FlashOperationUi
+
+    data class RunningVentoy(
+        val driveName: String,
+        val driveCapacityBytes: Long,
+        val partitionStyle: VentoyPartitionStyle,
+        val stage: VentoyStage,
+        val overallFraction: Float,
+        val stageDoneBytes: Long,
+        val stageTotalBytes: Long,
+        val speedBytesPerSecond: Long,
+        val etaSeconds: Long?,
+        val elapsedMillis: Long,
+        val isCancelling: Boolean,
+        val dataPartitionBytes: Long,
+        val efiPartitionBytes: Long,
+    ) : FlashOperationUi
+
+    data class SucceededVentoy(
+        val driveName: String,
+        val driveCapacityBytes: Long,
+        val partitionStyle: VentoyPartitionStyle,
+        val dataPartitionBytes: Long,
+        val efiPartitionBytes: Long,
+        val ventoyVersion: String,
+        val durationMillis: Long,
+        val averageBytesPerSecond: Long,
+    ) : FlashOperationUi
+
+    data class FailedVentoy(
+        val driveName: String,
+        val partitionStyle: VentoyPartitionStyle,
+        val title: String,
+        val message: String,
+        val cancelledByUser: Boolean,
+        val technicalDetail: String? = null,
+    ) : FlashOperationUi
 }
 
 data class PowerBootUiState(
@@ -116,6 +169,8 @@ data class PowerBootUiState(
     val checksum: ChecksumUi = ChecksumUi.None,
     val verifyAfterWrite: Boolean = true,
     val clearTailSignatures: Boolean = true,
+    val mode: FlashMode = FlashMode.SINGLE_IMAGE,
+    val ventoyStyle: VentoyPartitionStyle = VentoyPartitionStyle.MBR,
     val operation: FlashOperationUi = FlashOperationUi.Idle,
     val logs: List<LogEntry> = emptyList(),
     val message: UiMessage? = null,
@@ -125,13 +180,15 @@ data class PowerBootUiState(
 
     val isSetupVisible: Boolean
         get() = operation is FlashOperationUi.Idle
+
+    val isRunning: Boolean
+        get() = operation is FlashOperationUi.Running || operation is FlashOperationUi.RunningVentoy
 }
 
 /**
- * The single source of truth for whether the Flash button may be enabled and what short hint to
- * show when it is disabled. Kept independent of Android so it can be unit tested.
+ * Everything that blocks drive selection, independent of the chosen write mode.
  */
-fun setupBlocker(state: PowerBootUiState): String? {
+fun driveBlocker(state: PowerBootUiState): String? {
     if (!state.usbHostSupported) {
         return "This device doesn't support USB host (OTG) mode."
     }
@@ -155,6 +212,29 @@ fun setupBlocker(state: PowerBootUiState): String? {
     if (drive.probe == null) {
         return drive.probeError ?: "The drive isn't ready. Tap it to try again."
     }
+    return null
+}
+
+/** The Ventoy layout fit for the currently selected drive, or null when no probed drive is selected. */
+fun ventoyFit(state: PowerBootUiState): VentoyFit? {
+    val probe = state.selectedDrive?.probe ?: return null
+    return VentoyInstaller.fit(probe.capacityBytes, probe.blockSize, state.ventoyStyle)
+}
+
+/**
+ * The single source of truth for whether the primary action may be enabled and what short hint
+ * to show when it is disabled. Kept independent of Android so it can be unit tested.
+ */
+fun setupBlocker(state: PowerBootUiState): String? {
+    driveBlocker(state)?.let { return it }
+    val drive = state.selectedDrive ?: return null
+    val probe = drive.probe ?: return null
+    if (state.mode == FlashMode.VENTOY) {
+        return when (val fit = VentoyInstaller.fit(probe.capacityBytes, probe.blockSize, state.ventoyStyle)) {
+            is VentoyFit.Ready -> null
+            is VentoyFit.NotReady -> fit.reason
+        }
+    }
     if (state.isLoadingImage) {
         return "Inspecting the selected image…"
     }
@@ -168,7 +248,7 @@ fun setupBlocker(state: PowerBootUiState): String? {
         }
     }
     if (!image.analysis.canFlash) return "This image can't be flashed."
-    if (image.sizeBytes > drive.probe.capacityBytes) {
+    if (image.sizeBytes > probe.capacityBytes) {
         return "The image is larger than the selected drive."
     }
     return null
@@ -176,4 +256,3 @@ fun setupBlocker(state: PowerBootUiState): String? {
 
 val PowerBootUiState.canStartFlash: Boolean
     get() = operation is FlashOperationUi.Idle && setupBlocker(this) == null
-

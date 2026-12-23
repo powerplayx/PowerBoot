@@ -57,6 +57,8 @@ import com.powerboot.app.ui.screens.ActivityScreen
 import com.powerboot.app.ui.screens.CreateScreen
 import com.powerboot.app.ui.screens.FlashProgressScreen
 import com.powerboot.app.ui.screens.FlashResultScreen
+import com.powerboot.app.ui.screens.VentoyProgressScreen
+import com.powerboot.app.ui.screens.VentoyResultScreen
 import com.powerboot.app.ui.theme.BrightCyan
 import com.powerboot.app.ui.theme.ElectricBlue
 import com.powerboot.app.ui.theme.Ink900
@@ -140,6 +142,8 @@ fun PowerBootApp(viewModel: MainViewModel = viewModel()) {
                             onVerifyChange = viewModel::setVerifyAfterWrite,
                             onClearTailChange = viewModel::setClearTailSignatures,
                             onFlashClick = viewModel::startFlash,
+                            onModeChange = viewModel::setMode,
+                            onVentoyStyleChange = viewModel::setVentoyStyle,
                         )
 
                         AppTab.ACTIVITY -> ActivityScreen(
@@ -156,7 +160,19 @@ fun PowerBootApp(viewModel: MainViewModel = viewModel()) {
                         onRequestStop = viewModel::requestStopFlash,
                     )
 
+                    is FlashOperationUi.RunningVentoy -> VentoyProgressScreen(
+                        operation = operation,
+                        onRequestStop = viewModel::requestStopFlash,
+                    )
+
                     is FlashOperationUi.Succeeded, is FlashOperationUi.Failed -> FlashResultScreen(
+                        operation = operation,
+                        onPrimary = viewModel::backToSetupFromResult,
+                        onViewActivity = viewModel::showActivityFromResult,
+                        onBack = viewModel::backToSetupFromResult,
+                    )
+
+                    is FlashOperationUi.SucceededVentoy, is FlashOperationUi.FailedVentoy -> VentoyResultScreen(
                         operation = operation,
                         onPrimary = viewModel::backToSetupFromResult,
                         onViewActivity = viewModel::showActivityFromResult,

@@ -6,7 +6,8 @@ The JVM tests verify framing, command encoding, parsing, image classification an
 
 ## Completed so far
 
-- **2026-12-24 — Xiaomi Pad 5 (`21051182G`), Android 13, release APK 1.0.0:** installed and launched successfully. The Create screen, dark theme, empty-drive state and bottom navigation rendered correctly (see `docs/screenshots/mi-pad-5.png`). No USB OTG drive was attached for this check, so all drive-access and flashing cases below remain to be run.
+- **2026-12-24 — Xiaomi Pad 5 (`21051182G`), Android 13, release APK 1.0.0:** installed and launched successfully. The Create screen, dark theme, empty-drive state and bottom navigation rendered correctly.
+- **2026-12-24 — Xiaomi Pad 5 (`21051182G`), Android 13, release APK 1.1.0:** installed as an update and launched successfully. The new Single image / Ventoy multi-ISO mode chooser rendered correctly, and a **Kingston DataTraveler 3.0 (28.9 GB, 512-byte sectors)** was detected and probed over USB OTG (see `docs/screenshots/mi-pad-5.png`). The drive was **not written to**; the image flashing, Ventoy installation and boot-from-USB cases below still need to be run.
 
 ## Test bench
 
@@ -104,6 +105,22 @@ For an end-to-end Linux live image use the distribution's official hybrid ISO. T
 - [ ] **Flash another** returns to setup with the image cleared and the drive re-probed if still connected. **Back to setup** from a failure keeps the selected image for a retry.
 - [ ] **About** → GPL dialogs scroll; the licence text loads from bundled assets; links open in a browser (not required for flashing).
 
+### G. Ventoy multi-ISO mode
+
+- [ ] In **Create**, select **Ventoy multi-ISO** under “CHOOSE A METHOD”. The single-image Boot image / Flash options sections disappear, the drive stays selected, and the Ventoy setup card appears.
+- [ ] With a 64 GB drive on MBR, the preview reads about **64.0 GB** Ventoy data (exFAT) plus **32.0 MB** VTOYEFI. Selecting GPT updates the layout; MBR shows the DEFAULT pill.
+- [ ] A drive reporting 4096-byte sectors shows “Ventoy mode needs a 512-byte-sector drive…” and disabled **Install Ventoy**.
+- [ ] A drive under 64 MB shows a too-small hint. A drive over 2 TB with MBR selected says to use GPT; selecting GPT clears the blocker.
+- [ ] **Install Ventoy** opens the “ERASE & INSTALL VENTOY?” dialog with target, layout, boot files and the acknowledgement box. **Erase & install** stays disabled until acknowledged; Cancel/outside tap dismiss without writing.
+- [ ] The progress screen goes through Preparing Ventoy files → Writing partition table → Installing Ventoy bootloader → Formatting exFAT data partition → Writing VTOYEFI boot files → Verifying written sectors. The percentage never decreases; the screen stays on.
+- [ ] **Stop install** asks “Stop Ventoy install?”. **Keep installing** resumes. **Stop anyway** ends at the “Ventoy install stopped” result; reconnecting and installing again works.
+- [ ] On success the result says **Multi-ISO drive ready.** with Ventoy 1.1.19, MBR/GPT, the exFAT data partition size and the three next steps.
+- [ ] Reconnect the drive. On a PC, `lsblk -f` (Linux) should show partition 1 exFAT labelled **Ventoy** and partition 2 a 32 MB VFAT partition (often hidden from the desktop); `sudo fdisk -l /dev/sdX` shows the two partitions and the expected MBR/GPT layout.
+- [ ] Copy at least two ISOs (for example an Ubuntu hybrid ISO and an official Windows ISO) onto the **Ventoy** partition. The Windows ISO is larger than 4 GiB, so this also checks exFAT large-file support.
+- [ ] Boot the target PC in UEFI mode: the Ventoy menu appears and at least two ISOs boot. On a Secure Boot PC, perform the one-time MOK enrollment if prompted.
+- [ ] Repeat at least one Ventoy install with **GPT** and boot it in both UEFI (and, if available, BIOS/CSM) modes. Check that a raw read of LBA 0 shows partition type `0x07`/`0xEF` for MBR or `0xEE` for GPT, and that no old files remain.
+- [ ] After the Ventoy install, use **Activity → Save log** and keep it with the test record. Also verify that a stopped or unplugged Ventoy install produces a clear failure screen rather than a false success.
+
 ## What to attach to a bug report
 
 1. Phone model, Android version and build number.
@@ -120,4 +137,4 @@ For an end-to-end Linux live image use the distribution's official hybrid ISO. T
 - **Optical drives** — recognised and rejected with a message; they are not write targets.
 - **Multi-slot card readers** — only LUN 0 is used.
 - **`SYNCHRONIZE CACHE` not implemented** — a few bridges reply `ILLEGAL REQUEST` to this optional command. PowerBoot ignores that specific reply after the writes have completed; other sync errors are surfaced.
-- **Phones with aggressive background limits** — keep the app in the foreground. A foreground service for background flashing is a planned enhancement, not part of 1.0.0.
+- **Phones with aggressive background limits** — keep the app in the foreground. A foreground service for background flashing is a planned enhancement, not part of 1.1.0.

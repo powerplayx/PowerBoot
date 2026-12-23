@@ -20,12 +20,17 @@ import com.powerboot.app.core.FlashStage
 import com.powerboot.app.core.ImageAnalysis
 import com.powerboot.app.core.ImageFinding
 import com.powerboot.app.core.ImageKind
+import com.powerboot.app.core.VentoyInstaller
+import com.powerboot.app.core.VentoyPartitionStyle
+import com.powerboot.app.core.VentoyStage
 import com.powerboot.app.data.DriveProbe
 import com.powerboot.app.ui.components.AmbientBackground
 import com.powerboot.app.ui.screens.AboutScreen
 import com.powerboot.app.ui.screens.CreateScreen
 import com.powerboot.app.ui.screens.FlashProgressScreen
 import com.powerboot.app.ui.screens.FlashResultScreen
+import com.powerboot.app.ui.screens.VentoyProgressScreen
+import com.powerboot.app.ui.screens.VentoyResultScreen
 import com.powerboot.app.ui.theme.PowerBootTheme
 import org.junit.Rule
 import org.junit.Test
@@ -120,8 +125,40 @@ private val sampleSucceeded = FlashOperationUi.Succeeded(
     tailClearedBytes = 1_048_576L,
 )
 
+private val sampleVentoyLayout = VentoyInstaller.computeLayout(
+    sampleProbe.capacityBytes / VentoyInstaller.SECTOR_SIZE,
+    VentoyPartitionStyle.MBR,
+)
+
+private val sampleVentoyRunning = FlashOperationUi.RunningVentoy(
+    driveName = sampleDrive.displayName,
+    driveCapacityBytes = sampleProbe.capacityBytes,
+    partitionStyle = VentoyPartitionStyle.MBR,
+    stage = VentoyStage.EFI_PARTITION,
+    overallFraction = 0.64f,
+    stageDoneBytes = 19_430_000L,
+    stageTotalBytes = VentoyInstaller.EFI_PARTITION_BYTES,
+    speedBytesPerSecond = 1_150_000L,
+    etaSeconds = 10L,
+    elapsedMillis = 18_000L,
+    isCancelling = false,
+    dataPartitionBytes = sampleVentoyLayout.part1SectorCount * VentoyInstaller.SECTOR_SIZE,
+    efiPartitionBytes = sampleVentoyLayout.part2SectorCount * VentoyInstaller.SECTOR_SIZE,
+)
+
+private val sampleVentoySucceeded = FlashOperationUi.SucceededVentoy(
+    driveName = sampleDrive.displayName,
+    driveCapacityBytes = sampleProbe.capacityBytes,
+    partitionStyle = VentoyPartitionStyle.MBR,
+    dataPartitionBytes = sampleVentoyLayout.part1SectorCount * VentoyInstaller.SECTOR_SIZE,
+    efiPartitionBytes = sampleVentoyLayout.part2SectorCount * VentoyInstaller.SECTOR_SIZE,
+    ventoyVersion = "1.1.19",
+    durationMillis = 5_200L,
+    averageBytesPerSecond = 6_700_000L,
+)
+
 private val sampleLogs = listOf(
-    LogEntry(1, 1_766_500_000_000, LogLevel.INFO, "PowerBoot 1.0.0 ready."),
+    LogEntry(1, 1_766_500_000_000, LogLevel.INFO, "PowerBoot 1.1.0 ready."),
     LogEntry(2, 1_766_500_001_200, LogLevel.INFO, "USB device attached: Ultra USB 3.2."),
     LogEntry(3, 1_766_500_004_000, LogLevel.SUCCESS, "USB access granted for SanDisk Ultra USB 3.2."),
     LogEntry(4, 1_766_500_005_800, LogLevel.SUCCESS, "Drive ready: SanDisk Ultra USB 3.2 — 64.0 GB, 512-byte sectors, removable."),
@@ -201,7 +238,7 @@ class PowerBootScreenshotTest {
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w411dp-h1560dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w411dp-h1850dp-xhdpi")
 class CreateScreenScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -228,6 +265,7 @@ class CreateScreenScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onRoot().captureRoboImage("create-ready.png")
     }
+
 }
 
 @RunWith(AndroidJUnit4::class)
@@ -249,5 +287,77 @@ class ProgressScreenScreenshotTest {
         }
         composeRule.waitForIdle()
         composeRule.onRoot().captureRoboImage("progress-writing.png")
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h1220dp-xhdpi")
+class VentoyScreenScreenshotTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun captureVentoyProgress() {
+        composeRule.setContent {
+            PowerBootTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AmbientBackground(modifier = Modifier.matchParentSize())
+                    VentoyProgressScreen(operation = sampleVentoyRunning, onRequestStop = {})
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage("ventoy-progress.png")
+    }
+
+    @Test
+    fun captureVentoySuccess() {
+        composeRule.setContent {
+            PowerBootTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AmbientBackground(modifier = Modifier.matchParentSize())
+                    VentoyResultScreen(
+                        operation = sampleVentoySucceeded,
+                        onPrimary = {},
+                        onViewActivity = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage("ventoy-result.png")
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h1500dp-xhdpi")
+class VentoyCreateScreenshotTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun captureVentoySetup() {
+        composeRule.setContent {
+            PowerBootTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AmbientBackground(modifier = Modifier.matchParentSize())
+                    CreateScreen(
+                        state = readyState().copy(mode = FlashMode.VENTOY, ventoyStyle = VentoyPartitionStyle.MBR),
+                        onPickImage = {},
+                        onDriveClick = {},
+                        onScan = {},
+                        onComputeChecksum = {},
+                        onVerifyChange = {},
+                        onClearTailChange = {},
+                        onFlashClick = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage("create-ventoy.png")
     }
 }

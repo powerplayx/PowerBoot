@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
@@ -118,7 +119,7 @@ fun AboutScreen() {
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "Version 1.0.0  ·  Android 8.0+",
+                                    text = "Version 1.1.0  ·  Android 8.0+",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                 )
@@ -128,7 +129,7 @@ fun AboutScreen() {
                         }
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "A raw USB writer for OTG drives. No root, no ads, no telemetry and no internet permission.",
+                            text = "One boot image or a reusable Ventoy multi-ISO drive — built straight from Android over OTG. No root, no ads, no telemetry and no internet permission.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = IceBlue,
                         )
@@ -151,7 +152,13 @@ fun AboutScreen() {
                     FeatureRow(
                         icon = Icons.Rounded.Bolt,
                         title = "Flash raw & hybrid images",
-                        description = "Streams a selected image straight from Android's file picker and writes it byte-for-byte with SCSI WRITE(10/16).",
+                        description = "Single-image mode streams a selected image straight from Android's file picker and writes it byte-for-byte with SCSI WRITE(10/16).",
+                    )
+                    ThinDivider(modifier = Modifier.padding(vertical = 11.dp))
+                    FeatureRow(
+                        icon = Icons.Rounded.Storage,
+                        title = "Prepare Ventoy multi-ISO drives",
+                        description = "Ventoy 1.1.19 mode writes the official boot chain and a 32 MB VTOYEFI partition, and creates an exFAT data partition for as many ISOs as you like.",
                     )
                     ThinDivider(modifier = Modifier.padding(vertical = 11.dp))
                     FeatureRow(
@@ -173,16 +180,17 @@ fun AboutScreen() {
                     Spacer(Modifier.height(10.dp))
                     Panel(padding = 17.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            LimitRow("No FAT32, exFAT, NTFS, ext or other formatting")
-                            LimitRow("No bootloader installation or ISO extraction — official Windows ISOs are not supported")
+                            LimitRow("No general-purpose formatting — exFAT is created only as part of the Ventoy data partition")
+                            LimitRow("No general ISO bootloader installation — beyond Ventoy 1.1.19; single-image mode still doesn't extract ISOs or build Windows installers")
                             LimitRow("No compressed images (.zip, .gz, .xz) or DMG/VHD conversion")
+                            LimitRow("No Ventoy update-in-place, repair, or ISO copying inside the app — copy ISOs after reconnecting the drive")
                             LimitRow("No UAS-only drives, USB hubs or docks, or optical drives")
                             LimitRow("No flashing while the phone is asleep or the app is swiped away")
                         }
                     }
                     Spacer(Modifier.height(10.dp))
                     NoticeBox(
-                        text = "Android doesn't expose desktop-style partitioning and formatting APIs to apps. PowerBoot focuses on the raw-write path that works over USB OTG without root.",
+                        text = "Android doesn't expose desktop-style disk-management APIs. PowerBoot writes raw sectors directly: either one image, or Ventoy's boot chain plus the exFAT structures it needs — without root.",
                         tone = NoticeTone.INFO,
                         title = "Why these limits?",
                     )
@@ -221,7 +229,7 @@ fun AboutScreen() {
             item(key = "legal") {
                 AboutSection(title = "Legal & licence") {
                     Text(
-                        text = "PowerBoot 1.0.0 · Copyright © 2026 PowerBoot contributors.",
+                        text = "PowerBoot 1.1.0 · Copyright © 2026 PowerBoot contributors.",
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                         color = TextSecondary,
                     )
@@ -337,6 +345,14 @@ private fun LicenseDialog(onDismiss: () -> Unit) {
         Third-party libraries:
         • AndroidX, Jetpack Compose and Kotlin are used under their respective open-source
           licences (Apache License 2.0 / Kotlin licence).
+        • Ventoy 1.1.19 is bundled unmodified for the Ventoy multi-ISO mode, licensed GPL-3.0
+          (https://github.com/ventoy/Ventoy). Its boot images remain the work of the Ventoy
+          project and its contributors.
+        • The exFAT layout builder and Ventoy install sequence were adapted from Ventoid
+          (https://github.com/GPLaider/Ventoid), licensed GPL-3.0-only. See
+          THIRD_PARTY_NOTICES.md in the source repository for details.
+        • XZ for Java (org.tukaani:xz 1.10) is used to decompress the bundled Ventoy images.
+          It is released into the public domain.
         • Rufus is a separate project by Pete Batard and contributors, licensed GPL-3.0.
           PowerBoot is not affiliated with or endorsed by that project and includes no Rufus
           source code, icons or artwork.

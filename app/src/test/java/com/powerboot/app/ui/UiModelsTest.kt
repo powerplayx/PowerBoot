@@ -5,6 +5,7 @@ import com.powerboot.app.core.ImageAnalysis
 import com.powerboot.app.core.ImageFinding
 import com.powerboot.app.core.ImageKind
 import com.powerboot.app.core.FindingSeverity
+import com.powerboot.app.core.VentoyPartitionStyle
 import com.powerboot.app.data.DriveProbe
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -157,5 +158,53 @@ class UiModelsTest {
         )
         assertFalse(readyState().copy(operation = running).canStartFlash)
     }
-}
 
+    @Test
+    fun ventoyModeNeedsOnlyAReadyDriveAndValidLayout() {
+        val state = PowerBootUiState(
+            drives = listOf(drive()),
+            selectedDriveId = 7,
+            mode = FlashMode.VENTOY,
+        )
+        assertNull(setupBlocker(state))
+        assertTrue(state.canStartFlash)
+
+        // A raw-only image blocker must not affect Ventoy mode; the image is not used there.
+        val withBlockedImage = state.copy(
+            image = image(kind = ImageKind.PURE_ISO, rawWritable = false, blocker = "No hybrid MBR."),
+        )
+        assertNull(setupBlocker(withBlockedImage))
+
+        // Drive/setup blockers still apply.
+        assertEquals(
+            "Plug in a USB drive with an OTG adapter to get started.",
+            setupBlocker(state.copy(drives = emptyList(), selectedDriveId = null)),
+        )
+    }
+
+    @Test
+    fun ventoyModeExplainsUnsupportedDriveLayouts() {
+        val base = PowerBootUiState(
+            drives = listOf(drive()),
+            selectedDriveId = 7,
+            mode = FlashMode.VENTOY,
+        )
+
+        val fourK = base.copy(drives = listOf(drive(probe = probe.copy(blockSize = 4096))))
+        assertTrue(setupBlocker(fourK)!!.contains("512-byte"))
+        assertFalse(fourK.canStartFlash)
+
+        val tooSmall = base.copy(drives = listOf(drive(probe = probe.copy(capacityBytes = 16L * 1024 * 1024))))
+        assertTrue(setupBlocker(tooSmall)!!.contains("too small"))
+        assertFalse(tooSmall.canStartFlash)
+
+        val twoTbProbe = probe.copy(capacityBytes = (0x1_0000_0000L + 2048L) * 512L)
+        val largeMbr = base.copy(
+            drives = listOf(drive(probe = twoTbProbe)),
+            ventoyStyle = VentoyPartitionStyle.MBR,
+        )
+        assertTrue(setupBlocker(largeMbr)!!.contains("GPT"))
+        assertNull(setupBlocker(largeMbr.copy(ventoyStyle = VentoyPartitionStyle.GPT)))
+        assertTrue(largeMbr.copy(ventoyStyle = VentoyPartitionStyle.GPT).canStartFlash)
+    }
+}

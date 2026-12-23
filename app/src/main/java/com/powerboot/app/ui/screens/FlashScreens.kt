@@ -122,7 +122,11 @@ fun FlashProgressScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                FlashProgressRing(operation = operation, size = 238.dp)
+                OperationProgressRing(
+                    fraction = operation.overallFraction,
+                    isCancelling = operation.isCancelling,
+                    size = 238.dp,
+                )
                 Spacer(Modifier.height(25.dp))
                 Text(
                     text = if (operation.isCancelling) "STOPPING SAFELY" else stageLabel(operation.stage),
@@ -225,7 +229,11 @@ fun FlashProgressScreen(
     }
 
     if (showStopDialog && !operation.isCancelling) {
-        StopFlashDialog(
+        StopOperationDialog(
+            title = "Stop flashing?",
+            message = "The drive may be left incomplete and unable to boot. If you stop, reconnect it and flash again to get a clean result.",
+            stopLabel = "Stop anyway",
+            keepLabel = "Keep flashing",
             onDismiss = { showStopDialog = false },
             onConfirm = {
                 showStopDialog = false
@@ -246,12 +254,13 @@ private fun MetricDivider() {
 }
 
 @Composable
-private fun FlashProgressRing(
-    operation: FlashOperationUi.Running,
+internal fun OperationProgressRing(
+    fraction: Float,
+    isCancelling: Boolean,
     size: Dp,
 ) {
-    val fraction = operation.overallFraction.coerceIn(0f, 1f)
-    val accent = if (operation.isCancelling) WarningAmber else ElectricBlue
+    val clampedFraction = fraction.coerceIn(0f, 1f)
+    val accent = if (isCancelling) WarningAmber else ElectricBlue
     Box(modifier = Modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val side = this.size.minDimension
@@ -262,7 +271,7 @@ private fun FlashProgressRing(
                 val angle = (i * 5.0 - 90.0) * PI / 180.0
                 val major = i % 6 == 0
                 val length = if (major) side * 0.032f else side * 0.018f
-                val active = i / 72f <= fraction
+                val active = i / 72f <= clampedFraction
                 val color = when {
                     active -> accent.copy(alpha = if (major) 0.85f else 0.45f)
                     else -> OutlineBlue.copy(alpha = 0.45f)
@@ -294,14 +303,14 @@ private fun FlashProgressRing(
                 center = center,
                 style = Stroke(width = stroke),
             )
-            if (fraction > 0f) {
+            if (clampedFraction > 0f) {
                 drawArc(
                     brush = Brush.sweepGradient(
                         colors = listOf(accent, BrightCyan, ElectricBlue, accent),
                         center = center,
                     ),
                     startAngle = -90f,
-                    sweepAngle = 360f * fraction,
+                    sweepAngle = 360f * clampedFraction,
                     useCenter = false,
                     topLeft = arcTopLeft,
                     size = arcSize,
@@ -311,7 +320,7 @@ private fun FlashProgressRing(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = Formatters.percent(fraction),
+                text = Formatters.percent(clampedFraction),
                 style = TextStyle(
                     fontFamily = FontFamily.SansSerif,
                     fontWeight = FontWeight.Bold,
@@ -323,7 +332,7 @@ private fun FlashProgressRing(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = if (operation.isCancelling) "STOPPING" else "OVERALL",
+                text = if (isCancelling) "STOPPING" else "OVERALL",
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
                 color = TextMuted,
             )
@@ -410,7 +419,7 @@ private fun StageTimeline(operation: FlashOperationUi.Running) {
 }
 
 @Composable
-private fun ActiveStageIndicator(
+internal fun ActiveStageIndicator(
     modifier: Modifier = Modifier,
     color: Color = ElectricBlue,
 ) {
@@ -437,7 +446,11 @@ private fun ActiveStageIndicator(
 }
 
 @Composable
-private fun StopFlashDialog(
+internal fun StopOperationDialog(
+    title: String,
+    message: String,
+    stopLabel: String,
+    keepLabel: String,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -466,13 +479,13 @@ private fun StopFlashDialog(
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "Stop flashing?",
+                    text = title,
                     style = MaterialTheme.typography.headlineSmall,
                     color = TextPrimary,
                 )
                 Spacer(Modifier.height(7.dp))
                 Text(
-                    text = "The drive may be left incomplete and unable to boot. If you stop, reconnect it and flash again to get a clean result.",
+                    text = message,
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                 )
@@ -483,13 +496,13 @@ private fun StopFlashDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     QuietActionButton(
-                        text = "Stop anyway",
+                        text = stopLabel,
                         onClick = onConfirm,
                         tint = DangerRed,
                         modifier = Modifier.weight(1f),
                     )
                     GradientActionButton(
-                        text = "Keep flashing",
+                        text = keepLabel,
                         onClick = onDismiss,
                         icon = Icons.Rounded.Bolt,
                         trailingIcon = null,

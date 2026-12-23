@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Checkbox
@@ -45,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,9 +76,15 @@ import androidx.compose.ui.window.DialogProperties
 import com.powerboot.app.core.FindingSeverity
 import com.powerboot.app.core.Formatters
 import com.powerboot.app.core.ImageKind
+import com.powerboot.app.core.VentoyFit
+import com.powerboot.app.core.VentoyInstaller
+import com.powerboot.app.core.VentoyLayout
+import com.powerboot.app.core.VentoyPartitionStyle
+import com.powerboot.app.data.VentoyAssets
 import com.powerboot.app.ui.BootImageUi
 import com.powerboot.app.ui.ChecksumUi
 import com.powerboot.app.ui.DriveUi
+import com.powerboot.app.ui.FlashMode
 import com.powerboot.app.ui.PowerBootUiState
 import com.powerboot.app.ui.canStartFlash
 import com.powerboot.app.ui.components.AccentPill
@@ -90,6 +99,7 @@ import com.powerboot.app.ui.components.SettingToggleRow
 import com.powerboot.app.ui.components.StepHeader
 import com.powerboot.app.ui.components.ThinDivider
 import com.powerboot.app.ui.setupBlocker
+import com.powerboot.app.ui.ventoyFit
 import com.powerboot.app.ui.theme.BrightCyan
 import com.powerboot.app.ui.theme.DangerDeep
 import com.powerboot.app.ui.theme.DangerRed
@@ -121,10 +131,20 @@ fun CreateScreen(
     onVerifyChange: (Boolean) -> Unit,
     onClearTailChange: (Boolean) -> Unit,
     onFlashClick: () -> Unit,
+    onModeChange: (FlashMode) -> Unit = {},
+    onVentoyStyleChange: (VentoyPartitionStyle) -> Unit = {},
 ) {
     var confirmVisible by remember { mutableStateOf(false) }
+    var confirmVentoyVisible by remember { mutableStateOf(false) }
     val drive = state.selectedDrive
     val image = state.image
+    val fit = ventoyFit(state)
+
+    LaunchedEffect(state.mode, state.selectedDriveId, fit) {
+        if (state.mode != FlashMode.VENTOY || drive == null || fit !is VentoyFit.Ready) {
+            confirmVentoyVisible = false
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -137,6 +157,12 @@ fun CreateScreen(
         ) {
             item(key = "header") { BrandHeader() }
             item(key = "hero") { HeroIntro() }
+            item(key = "mode") {
+                ModeSection(
+                    mode = state.mode,
+                    onModeChange = onModeChange,
+                )
+            }
             item(key = "drive") {
                 DriveSection(
                     state = state,
@@ -144,32 +170,40 @@ fun CreateScreen(
                     onScan = onScan,
                 )
             }
-            item(key = "image") {
-                ImageSection(
-                    state = state,
-                    onPickImage = onPickImage,
-                    onComputeChecksum = onComputeChecksum,
-                )
-            }
-            item(key = "options") {
-                OptionsSection(
-                    verifyAfterWrite = state.verifyAfterWrite,
-                    clearTailSignatures = state.clearTailSignatures,
-                    onVerifyChange = onVerifyChange,
-                    onClearTailChange = onClearTailChange,
-                )
-            }
-            item(key = "action") {
-                FlashActionSection(
-                    state = state,
-                    onFlashClick = {
-                        if (state.canStartFlash) {
-                            confirmVisible = true
-                        } else {
-                            onFlashClick()
-                        }
-                    },
-                )
+            if (state.mode == FlashMode.SINGLE_IMAGE) {
+                item(key = "image") {
+                    ImageSection(
+                        state = state,
+                        onPickImage = onPickImage,
+                        onComputeChecksum = onComputeChecksum,
+                    )
+                }
+                item(key = "options") {
+                    OptionsSection(
+                        verifyAfterWrite = state.verifyAfterWrite,
+                        clearTailSignatures = state.clearTailSignatures,
+                        onVerifyChange = onVerifyChange,
+                        onClearTailChange = onClearTailChange,
+                    )
+                }
+                item(key = "action") {
+                    FlashActionSection(
+                        state = state,
+                        onFlashClick = {
+                            if (state.canStartFlash) confirmVisible = true else onFlashClick()
+                        },
+                    )
+                }
+            } else {
+                item(key = "ventoy_setup") {
+                    VentoySetupSection(
+                        state = state,
+                        onStyleChange = onVentoyStyleChange,
+                        onInstallClick = {
+                            if (state.canStartFlash) confirmVentoyVisible = true else onFlashClick()
+                        },
+                    )
+                }
             }
             item(key = "footer") {
                 Text(
@@ -185,7 +219,7 @@ fun CreateScreen(
         }
     }
 
-    if (confirmVisible && drive != null && image != null) {
+    if (confirmVisible && state.mode == FlashMode.SINGLE_IMAGE && drive != null && image != null) {
         ConfirmFlashDialog(
             drive = drive,
             image = image,
@@ -194,6 +228,18 @@ fun CreateScreen(
             onDismiss = { confirmVisible = false },
             onConfirm = {
                 confirmVisible = false
+                onFlashClick()
+            },
+        )
+    }
+    if (confirmVentoyVisible && state.mode == FlashMode.VENTOY && drive != null && fit is VentoyFit.Ready) {
+        ConfirmVentoyDialog(
+            drive = drive,
+            style = state.ventoyStyle,
+            layout = fit.layout,
+            onDismiss = { confirmVentoyVisible = false },
+            onConfirm = {
+                confirmVentoyVisible = false
                 onFlashClick()
             },
         )
@@ -219,7 +265,7 @@ private fun HeroIntro() {
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Flash a hybrid ISO or raw disk image straight from your phone over USB OTG. No PC, no root — just a clean byte-for-byte write.",
+            text = "Write one ISO or IMG straight to a USB drive, or set up a Ventoy multi-ISO drive. All from your phone over USB OTG — no PC, no root.",
             style = MaterialTheme.typography.bodyLarge,
             color = TextSecondary,
         )
@@ -231,11 +277,360 @@ private fun HeroIntro() {
                 icon = Icons.Rounded.Usb,
             )
             AccentPill(
-                text = "SHA-256 verify",
+                text = "Ventoy",
+                color = ElectricBlue,
+                icon = Icons.Rounded.Storage,
+            )
+            AccentPill(
+                text = "SHA-256",
                 color = SuccessGreen,
                 icon = Icons.Rounded.Verified,
             )
         }
+    }
+}
+
+@Composable
+private fun ModeSection(
+    mode: FlashMode,
+    onModeChange: (FlashMode) -> Unit,
+) {
+    Column {
+        Text(
+            text = "CHOOSE A METHOD",
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+            color = BrightCyan,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "One image, or many?",
+            style = MaterialTheme.typography.headlineMedium,
+            color = TextPrimary,
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = "Single image writes one boot image directly. Ventoy prepares a reusable drive that boots from a menu of ISO files.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+        )
+        Spacer(Modifier.height(13.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            ModeCard(
+                mode = FlashMode.SINGLE_IMAGE,
+                selected = mode == FlashMode.SINGLE_IMAGE,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                onClick = { onModeChange(FlashMode.SINGLE_IMAGE) },
+            )
+            ModeCard(
+                mode = FlashMode.VENTOY,
+                selected = mode == FlashMode.VENTOY,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                onClick = { onModeChange(FlashMode.VENTOY) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeCard(
+    mode: FlashMode,
+    selected: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val accent = if (mode == FlashMode.VENTOY) BrightCyan else ElectricBlue
+    val shape = RoundedCornerShape(22.dp)
+    Surface(
+        modifier = modifier.selectable(
+            selected = selected,
+            role = Role.RadioButton,
+            onClick = onClick,
+        ),
+        shape = shape,
+        color = if (selected) NavyHighest.copy(alpha = 0.82f) else NavyCard,
+        contentColor = TextPrimary,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) ElectricBlue.copy(alpha = 0.9f) else OutlineSoft,
+        ),
+    ) {
+        Column(modifier = Modifier.padding(13.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(
+                    icon = if (mode == FlashMode.VENTOY) Icons.Rounded.Storage else Icons.Rounded.Bolt,
+                    tint = accent,
+                    background = accent.copy(alpha = 0.12f),
+                    size = 36.dp,
+                    iconSize = 18.dp,
+                )
+                Spacer(Modifier.weight(1f))
+                SelectionRadio(selected = selected)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = mode.title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = TextPrimary,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = mode.tagline,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 9.sp,
+                    letterSpacing = 0.8.sp,
+                    lineHeight = 12.sp,
+                ),
+                color = accent,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = mode.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VentoySetupSection(
+    state: PowerBootUiState,
+    onStyleChange: (VentoyPartitionStyle) -> Unit,
+    onInstallClick: () -> Unit,
+) {
+    val fit = ventoyFit(state)
+    val blocker = setupBlocker(state)
+    Column {
+        StepHeader(
+            number = "02",
+            title = "Ventoy multi-ISO setup",
+            subtitle = "Install Ventoy once. Copy as many ISO files as you like to the Ventoy partition and choose one at boot.",
+        )
+        Spacer(Modifier.height(12.dp))
+        Panel(padding = 16.dp) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(
+                        icon = Icons.Rounded.Storage,
+                        tint = BrightCyan,
+                        background = InfoDeep,
+                        size = 44.dp,
+                        iconSize = 22.dp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Ventoy ${VentoyAssets.VERSION}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Official bundled boot files · SHA-256 verified",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(15.dp))
+                Text(
+                    text = "PARTITION STYLE",
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                    color = TextMuted,
+                )
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VentoyPartitionStyle.entries.forEach { style ->
+                        VentoyStyleOption(
+                            style = style,
+                            selected = state.ventoyStyle == style,
+                            onClick = { onStyleChange(style) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                when (fit) {
+                    null -> Text(
+                        text = "Connect and select a drive to preview the Ventoy layout.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                    )
+
+                    is VentoyFit.NotReady -> NoticeBox(
+                        text = fit.reason,
+                        tone = NoticeTone.ERROR,
+                        title = "Can't use Ventoy with this drive",
+                    )
+
+                    is VentoyFit.Ready -> VentoyLayoutPreview(fit.layout, state.ventoyStyle)
+                }
+                Spacer(Modifier.height(12.dp))
+                NoticeBox(
+                    text = "After installation, unplug and reconnect the drive so Android mounts the new Ventoy exFAT partition. Then copy your ISO files to that partition with Files or a PC.",
+                    tone = NoticeTone.INFO,
+                    title = "After installation",
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        if (blocker != null) {
+            Row(
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier
+                        .padding(top = 1.dp)
+                        .size(16.dp),
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = blocker,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        GradientActionButton(
+            text = "Install Ventoy",
+            icon = Icons.Rounded.Storage,
+            onClick = onInstallClick,
+            enabled = state.canStartFlash,
+        )
+        Spacer(Modifier.height(11.dp))
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Shield,
+                contentDescription = null,
+                tint = TextMuted,
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(14.dp),
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = "Every partition and file on the selected drive will be erased. Keep the drive connected until the result screen appears.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VentoyStyleOption(
+    style: VentoyPartitionStyle,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(17.dp)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            ),
+        shape = shape,
+        color = if (selected) NavyHighest.copy(alpha = 0.78f) else NavyRaised.copy(alpha = 0.38f),
+        contentColor = TextPrimary,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) ElectricBlue.copy(alpha = 0.86f) else OutlineSoft,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SelectionRadio(selected = selected)
+            Spacer(Modifier.width(11.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = style.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimary,
+                    )
+                    if (style == VentoyPartitionStyle.MBR) {
+                        Spacer(Modifier.width(7.dp))
+                        AccentPill(text = "DEFAULT", color = TextSecondary, background = NavyRaised)
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = style.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VentoyLayoutPreview(layout: VentoyLayout, style: VentoyPartitionStyle) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = NavyRaised.copy(alpha = 0.55f),
+        contentColor = TextSecondary,
+        border = BorderStroke(1.dp, OutlineSoft.copy(alpha = 0.7f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            VentoyLayoutRow(
+                label = "Ventoy data partition",
+                value = "${Formatters.bytes(layout.part1SectorCount * VentoyInstaller.SECTOR_SIZE)}  ·  exFAT",
+            )
+            VentoyLayoutRow(
+                label = "VTOYEFI boot partition",
+                value = "${Formatters.bytes(layout.part2SectorCount * VentoyInstaller.SECTOR_SIZE)}  ·  Ventoy ${VentoyAssets.VERSION}",
+            )
+            VentoyLayoutRow(
+                label = "Boot environment",
+                value = "${style.title}  ·  Secure Boot chain included",
+            )
+        }
+    }
+}
+
+@Composable
+private fun VentoyLayoutRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = TextMuted,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = TextSecondary,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1.35f),
+        )
     }
 }
 
@@ -1101,6 +1496,181 @@ private fun ConfirmFlashDialog(
                     Spacer(Modifier.width(5.dp))
                     Text(
                         text = "Keep the cable connected until the result appears.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmVentoyDialog(
+    drive: DriveUi,
+    style: VentoyPartitionStyle,
+    layout: VentoyLayout,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    var confirmed by remember { mutableStateOf(false) }
+    val capacity = drive.capacityBytes ?: 0L
+    val dataBytes = layout.part1SectorCount * VentoyInstaller.SECTOR_SIZE
+    val efiBytes = layout.part2SectorCount * VentoyInstaller.SECTOR_SIZE
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 500.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = Ink900,
+            contentColor = TextPrimary,
+            border = BorderStroke(1.dp, OutlineBlue.copy(alpha = 0.9f)),
+            shadowElevation = 18.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(22.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(
+                        icon = Icons.Rounded.ErrorOutline,
+                        tint = WarningAmber,
+                        background = WarningDeep,
+                        size = 44.dp,
+                        iconSize = 22.dp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "ERASE & INSTALL VENTOY?",
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+                            color = WarningAmber,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Confirm multi-ISO setup",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = TextPrimary,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "This replaces the partition table and every file on the selected USB drive. It cannot be undone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = NavyCard,
+                    contentColor = TextPrimary,
+                    border = BorderStroke(1.dp, OutlineSoft),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                    ) {
+                        ConfirmRow(
+                            label = "Target",
+                            title = drive.displayName,
+                            subtitle = Formatters.bytes(capacity),
+                        )
+                        ThinDivider(modifier = Modifier.padding(vertical = 10.dp))
+                        ConfirmRow(
+                            label = "Layout",
+                            title = "${style.title} · exFAT data partition",
+                            subtitle = "Ventoy data ${Formatters.bytes(dataBytes)}  ·  VTOYEFI ${Formatters.bytes(efiBytes)}",
+                        )
+                        ThinDivider(modifier = Modifier.padding(vertical = 10.dp))
+                        ConfirmRow(
+                            label = "Boot files",
+                            title = "Ventoy ${VentoyAssets.VERSION} · official bundled files",
+                            subtitle = "SHA-256 checked before writing",
+                        )
+                        ThinDivider(modifier = Modifier.padding(vertical = 10.dp))
+                        ConfirmRow(
+                            label = "Next step",
+                            title = "Copy ISO files after reconnecting",
+                            subtitle = "Then choose one from Ventoy's boot menu.",
+                        )
+                    }
+                }
+                Spacer(Modifier.height(13.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Checkbox) { confirmed = !confirmed }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Checkbox(
+                        checked = confirmed,
+                        onCheckedChange = { confirmed = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = ElectricBlue,
+                            checkmarkColor = Color(0xFF031426),
+                            uncheckedColor = TextSecondary,
+                        ),
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "I understand that all data on this drive will be permanently erased.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.padding(top = 11.dp),
+                    )
+                }
+                Spacer(Modifier.height(15.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    QuietActionButton(
+                        text = "Cancel",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        tint = TextSecondary,
+                    )
+                    GradientActionButton(
+                        text = "Erase & install",
+                        onClick = onConfirm,
+                        modifier = Modifier.weight(1.45f),
+                        enabled = confirmed,
+                        icon = Icons.Rounded.Storage,
+                        trailingIcon = null,
+                        danger = true,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Usb,
+                        contentDescription = null,
+                        tint = TextMuted,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Keep the cable connected until Ventoy is installed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted,
                     )
