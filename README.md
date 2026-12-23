@@ -36,6 +36,12 @@ The app has three bottom-navigation tabs and two full-screen flows:
 
 These images are rendered from the real Jetpack Compose screens by the Robolectric UI tests (not mockups or Photoshop). Individual captures: [ready setup](docs/screenshots/create-ready.png) (the whole vertically scrolling Create page), [empty state](docs/screenshots/home-empty.png), [flashing progress](docs/screenshots/progress-writing.png), [verified success](docs/screenshots/result-success.png) and [About](docs/screenshots/about.png).
 
+### Verified on a real device
+
+![PowerBoot 1.0.0 running on a Xiaomi Pad 5](docs/screenshots/mi-pad-5.png)
+
+On 2026-12-24 the release APK was installed on a **Xiaomi Pad 5 (`21051182G`, Android 13)** over wireless ADB and launched successfully. The screenshot above is the app running on that tablet: the dark navy/electric-blue theme, Create screen, empty-drive state and bottom navigation all render correctly. No USB OTG drive was attached during this check, so the drive-access and flashing paths still need the [device testing checklist](docs/DEVICE_TESTING.md).
+
 ## Requirements
 
 - Android 8.0 (API 26) or newer.
@@ -89,7 +95,7 @@ The [device testing checklist](docs/DEVICE_TESTING.md) has a manual QA matrix, s
 - **No UAS-only drives, USB hubs/docks or optical drives.** Only SCSI Bulk-Only Transport is implemented; multi-LUN readers use LUN 0.
 - **No background service.** Flashing runs while the app and its ViewModel are alive; leaving or killing the app can leave a drive incomplete. The screen is kept awake during a flash. Implementing a foreground service is a sensible next step for long writes.
 - **Requires a reasonably standard USB mass-storage implementation.** Cheap or unusual bridges may time out, ignore `SYNCHRONIZE CACHE`, or return unusual sense codes. Logs and sense translation are included to help diagnose them.
-- **On-device flashing has not been verified on physical OTG hardware in this build environment.** The protocol framing, command encoding, image classifier and flash/verify engine are covered by JVM unit tests; the USB transport itself needs a real drive for end-to-end validation.
+- **USB flashing has not yet been verified on physical OTG hardware.** The release APK is verified to install and launch on a Xiaomi Pad 5 (Android 13), and the protocol framing, command encoding, image classifier and flash/verify engine are covered by JVM unit tests; the USB transport itself still needs a real drive for end-to-end validation.
 
 ## How it works
 

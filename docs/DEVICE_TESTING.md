@@ -4,6 +4,10 @@ The JVM tests verify framing, command encoding, parsing, image classification an
 
 > **Use a spare USB drive.** Every write test destroys the drive's existing contents. Never start with a disk that holds data you need. Keep the drive directly connected to the OTG adapter — no hub or dock.
 
+## Completed so far
+
+- **2026-12-24 — Xiaomi Pad 5 (`21051182G`), Android 13, release APK 1.0.0:** installed and launched successfully. The Create screen, dark theme, empty-drive state and bottom navigation rendered correctly (see `docs/screenshots/mi-pad-5.png`). No USB OTG drive was attached for this check, so all drive-access and flashing cases below remain to be run.
+
 ## Test bench
 
 - Android phone with USB OTG support, Android 8.0+ (test both an older and a newer release if possible).
@@ -117,4 +121,3 @@ For an end-to-end Linux live image use the distribution's official hybrid ISO. T
 - **Multi-slot card readers** — only LUN 0 is used.
 - **`SYNCHRONIZE CACHE` not implemented** — a few bridges reply `ILLEGAL REQUEST` to this optional command. PowerBoot ignores that specific reply after the writes have completed; other sync errors are surfaced.
 - **Phones with aggressive background limits** — keep the app in the foreground. A foreground service for background flashing is a planned enhancement, not part of 1.0.0.
-
