@@ -1,0 +1,161 @@
+package com.powerboot.app.ui
+
+import com.powerboot.app.core.FlashStage
+import com.powerboot.app.core.ImageAnalysis
+import com.powerboot.app.core.ImageFinding
+import com.powerboot.app.core.ImageKind
+import com.powerboot.app.core.FindingSeverity
+import com.powerboot.app.data.DriveProbe
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UiModelsTest {
+    private val probe = DriveProbe(
+        scsiVendor = "SanDisk",
+        scsiProduct = "Ultra USB",
+        scsiRevision = "1.00",
+        capacityBytes = 32L * 1024 * 1024 * 1024,
+        blockSize = 512,
+        removable = true,
+        peripheralDeviceType = 0,
+    )
+
+    private fun drive(
+        hasPermission: Boolean = true,
+        probe: DriveProbe? = this.probe,
+        isProbing: Boolean = false,
+        probeError: String? = null,
+    ) = DriveUi(
+        deviceId = 7,
+        deviceName = "/dev/bus/usb/001/002",
+        displayName = "Ultra USB",
+        vendorName = "SanDisk",
+        productName = "Ultra USB",
+        vendorId = 0x0781,
+        productId = 0x5581,
+        hasPermission = hasPermission,
+        probe = probe,
+        isProbing = isProbing,
+        probeError = probeError,
+    )
+
+    private fun image(
+        kind: ImageKind = ImageKind.HYBRID_ISO,
+        rawWritable: Boolean = true,
+        size: Long = 4L * 1024 * 1024 * 1024,
+        blocker: String? = null,
+    ) = BootImageUi(
+        uriString = "content://example/ubuntu.iso",
+        name = "ubuntu.iso",
+        sizeBytes = size,
+        analysis = ImageAnalysis(
+            kind = kind,
+            rawWritable = rawWritable,
+            headline = "Hybrid ISO",
+            summary = "Test image",
+            findings = listOfNotNull(
+                blocker?.let { ImageFinding(FindingSeverity.BLOCKER, it) },
+            ),
+        ),
+    )
+
+    private fun readyState() = PowerBootUiState(
+        drives = listOf(drive()),
+        selectedDriveId = 7,
+        image = image(),
+    )
+
+    @Test
+    fun readySetupHasNoBlockerAndCanStart() {
+        val state = readyState()
+        assertNull(setupBlocker(state))
+        assertTrue(state.canStartFlash)
+    }
+
+    @Test
+    fun missingUsbHostIsExplained() {
+        val blocker = setupBlocker(readyState().copy(usbHostSupported = false))
+        assertTrue(blocker!!.contains("USB host"))
+    }
+
+    @Test
+    fun scanningBlocksUntilComplete() {
+        assertEquals("Scanning for USB drives…", setupBlocker(readyState().copy(isRefreshingDrives = true)))
+        assertFalse(readyState().copy(isRefreshingDrives = true).canStartFlash)
+    }
+
+    @Test
+    fun driveSelectionAndInspectionStatesGiveActionableHints() {
+        val noDrive = PowerBootUiState(drives = emptyList())
+        assertTrue(setupBlocker(noDrive)!!.contains("Plug in"))
+
+        val multiple = readyState().copy(drives = listOf(drive(), drive().copy(deviceId = 8)), selectedDriveId = null)
+        assertEquals("Choose a target USB drive.", setupBlocker(multiple))
+
+        val needsPermission = readyState().copy(drives = listOf(drive(hasPermission = false, probe = null)))
+        assertEquals("Tap the drive to grant USB access.", setupBlocker(needsPermission))
+
+        val probing = readyState().copy(drives = listOf(drive(probe = null, isProbing = true)))
+        assertEquals("Inspecting the drive…", setupBlocker(probing))
+
+        val failed = readyState().copy(drives = listOf(drive(probe = null, probeError = "No medium is present.")))
+        assertEquals("No medium is present.", setupBlocker(failed))
+    }
+
+    @Test
+    fun imageMustExistAndBeInspectedFirst() {
+        assertEquals("Inspecting the selected image…", setupBlocker(readyState().copy(isLoadingImage = true)))
+        assertEquals("Choose an ISO or IMG boot image.", setupBlocker(readyState().copy(image = null)))
+    }
+
+    @Test
+    fun blockersFromImageClassificationDisableStart() {
+        val pureIso = readyState().copy(
+            image = image(kind = ImageKind.PURE_ISO, rawWritable = false, blocker = "No hybrid MBR was found."),
+        )
+        assertFalse(pureIso.canStartFlash)
+        assertTrue(setupBlocker(pureIso)!!.contains("hybrid ISO"))
+
+        val windows = readyState().copy(
+            image = image(kind = ImageKind.WINDOWS_ISO, rawWritable = false, blocker = "Windows needs Rufus."),
+        )
+        assertTrue(setupBlocker(windows)!!.contains("Windows"))
+
+        val compressed = readyState().copy(
+            image = image(kind = ImageKind.COMPRESSED, rawWritable = false, blocker = "Extract it."),
+        )
+        assertTrue(setupBlocker(compressed)!!.contains("Extract"))
+    }
+
+    @Test
+    fun imageLargerThanDriveIsBlocked() {
+        val tooBig = readyState().copy(image = image(size = 64L * 1024 * 1024 * 1024))
+        assertEquals("The image is larger than the selected drive.", setupBlocker(tooBig))
+        assertFalse(tooBig.canStartFlash)
+    }
+
+    @Test
+    fun runningOperationNeverAllowsStartingAgain() {
+        val running = FlashOperationUi.Running(
+            imageName = "ubuntu.iso",
+            driveName = "Ultra USB",
+            driveCapacityBytes = probe.capacityBytes,
+            imageBytes = 1024,
+            stage = FlashStage.WRITING,
+            overallFraction = 0.1f,
+            stageDoneBytes = 100,
+            stageTotalBytes = 1024,
+            speedBytesPerSecond = 0,
+            etaSeconds = null,
+            elapsedMillis = 0,
+            isCancelling = false,
+            verifyAfterWrite = true,
+            clearTailSignatures = true,
+        )
+        assertFalse(readyState().copy(operation = running).canStartFlash)
+    }
+}
+
