@@ -79,6 +79,9 @@ fun PowerBootApp(viewModel: MainViewModel = viewModel()) {
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.onImageSelected(uri)
     }
+    val isoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) viewModel.addVentoyIsos(uris)
+    }
     val logSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) viewModel.exportLog(uri)
     }
@@ -144,6 +147,8 @@ fun PowerBootApp(viewModel: MainViewModel = viewModel()) {
                             onFlashClick = viewModel::startFlash,
                             onModeChange = viewModel::setMode,
                             onVentoyStyleChange = viewModel::setVentoyStyle,
+                            onAddVentoyIsos = { isoPicker.launch(arrayOf("*/*")) },
+                            onRemoveVentoyIso = viewModel::removeVentoyIso,
                         )
 
                         AppTab.ACTIVITY -> ActivityScreen(

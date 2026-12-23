@@ -181,24 +181,29 @@ object VentoyExFatFormatter {
 
     fun buildBackupBootRegion(mainBootRegion: ByteArray): ByteArray = mainBootRegion.copyOf()
 
-    fun buildFatRange(volumeLayout: VolumeLayout, startSector: Int, sectorCount: Int): ByteArray {
+    fun buildFatRange(
+        volumeLayout: VolumeLayout,
+        startSector: Int,
+        sectorCount: Int,
+        rootClusterCount: Int = 1,
+    ): ByteArray {
         require(startSector >= 0 && sectorCount > 0) { "Invalid FAT range" }
         require(startSector + sectorCount <= volumeLayout.fatLengthSectors) { "FAT range past end" }
+        require(rootClusterCount >= 1) { "Root directory needs at least one cluster" }
         val bytes = ByteArray(sectorCount * SECTOR_SIZE)
         val le = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val firstIndex = startSector * (SECTOR_SIZE / 4)
         val indexCount = sectorCount * (SECTOR_SIZE / 4)
         for (offset in 0 until indexCount) {
-            val value = fatEntryValue(firstIndex + offset, volumeLayout)
+            val value = fatEntryValue(firstIndex + offset, volumeLayout, rootClusterCount)
             if (value != 0) le.putInt(offset * 4, value)
         }
         return bytes
     }
 
-    private fun fatEntryValue(clusterIndex: Int, volumeLayout: VolumeLayout): Int {
+    private fun fatEntryValue(clusterIndex: Int, volumeLayout: VolumeLayout, rootClusterCount: Int): Int {
         if (clusterIndex == 0) return 0xFFFFFFF8.toInt()
         if (clusterIndex == 1) return END_OF_CHAIN
-        if (clusterIndex == volumeLayout.rootDirFirstCluster) return END_OF_CHAIN
         val bitmapLast = volumeLayout.bitmapFirstCluster + volumeLayout.bitmapClusterCount - 1
         if (clusterIndex in volumeLayout.bitmapFirstCluster..bitmapLast) {
             return if (clusterIndex == bitmapLast) END_OF_CHAIN else clusterIndex + 1
@@ -206,6 +211,10 @@ object VentoyExFatFormatter {
         val upcaseLast = volumeLayout.upcaseFirstCluster + volumeLayout.upcaseClusterCount - 1
         if (clusterIndex in volumeLayout.upcaseFirstCluster..upcaseLast) {
             return if (clusterIndex == upcaseLast) END_OF_CHAIN else clusterIndex + 1
+        }
+        val rootLast = volumeLayout.rootDirFirstCluster + rootClusterCount - 1
+        if (clusterIndex in volumeLayout.rootDirFirstCluster..rootLast) {
+            return if (clusterIndex == rootLast) END_OF_CHAIN else clusterIndex + 1
         }
         return 0
     }
@@ -218,21 +227,31 @@ object VentoyExFatFormatter {
         return sum
     }
 
+    /** Upcase mapping used by both the exFAT upcase table and file-name hashing. */
+    fun upcaseCodeUnit(codePoint: Int): Int {
+        val mapped = codePoint.toChar().toString().uppercase(Locale.ROOT)
+        return if (mapped.length == 1) mapped[0].code else codePoint
+    }
+
     fun buildUpcaseTableData(): ByteArray {
         val table = ByteArray(65_536 * 2)
         val le = ByteBuffer.wrap(table).order(ByteOrder.LITTLE_ENDIAN)
         for (codePoint in 0..0xFFFF) {
-            val mapped = codePoint.toChar().toString().uppercase(Locale.ROOT)
-            val upper = if (mapped.length == 1) mapped[0].code else codePoint
-            le.putShort(codePoint * 2, upper.toShort())
+            le.putShort(codePoint * 2, upcaseCodeUnit(codePoint).toShort())
         }
         return table
     }
 
-    fun buildAllocationBitmap(sectorsPerCluster: Int, volumeLayout: VolumeLayout): ByteArray {
+    fun buildAllocationBitmap(
+        sectorsPerCluster: Int,
+        volumeLayout: VolumeLayout,
+        usedClusterCount: Int = 1 + volumeLayout.bitmapClusterCount + volumeLayout.upcaseClusterCount,
+    ): ByteArray {
         val clusterBytes = sectorsPerCluster * SECTOR_SIZE
         val bitmap = ByteArray(clusterBytes * volumeLayout.bitmapClusterCount)
-        val usedClusterCount = 1 + volumeLayout.bitmapClusterCount + volumeLayout.upcaseClusterCount
+        require(usedClusterCount in 1..volumeLayout.clusterCount.toInt()) {
+            "Used cluster count $usedClusterCount is outside the volume"
+        }
         for (bitIndex in 0 until usedClusterCount) {
             val byteIndex = bitIndex / 8
             val bitOffset = bitIndex % 8
@@ -273,4 +292,3 @@ object VentoyExFatFormatter {
         return root
     }
 }
-

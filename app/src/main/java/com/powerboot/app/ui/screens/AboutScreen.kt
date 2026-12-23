@@ -119,7 +119,7 @@ fun AboutScreen() {
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "Version 1.1.0  ·  Android 8.0+",
+                                    text = "Version 1.2.0  ·  Android 8.0+",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                 )
@@ -129,7 +129,7 @@ fun AboutScreen() {
                         }
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "One boot image or a reusable Ventoy multi-ISO drive — built straight from Android over OTG. No root, no ads, no telemetry and no internet permission.",
+                            text = "One boot image or a reusable Ventoy multi-ISO drive — with your chosen ISOs copied straight in. Built from Android over OTG. No root, no ads, no telemetry and no internet permission.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = IceBlue,
                         )
@@ -158,7 +158,7 @@ fun AboutScreen() {
                     FeatureRow(
                         icon = Icons.Rounded.Storage,
                         title = "Prepare Ventoy multi-ISO drives",
-                        description = "Ventoy 1.1.19 mode writes the official boot chain and a 32 MB VTOYEFI partition, and creates an exFAT data partition for as many ISOs as you like.",
+                        description = "Ventoy 1.1.19 mode writes the official boot chain and a 32 MB VTOYEFI partition, creates an exFAT data partition, then copies your selected ISO files directly into it — no need to mount the second partition on Android.",
                     )
                     ThinDivider(modifier = Modifier.padding(vertical = 11.dp))
                     FeatureRow(
@@ -183,7 +183,7 @@ fun AboutScreen() {
                             LimitRow("No general-purpose formatting — exFAT is created only as part of the Ventoy data partition")
                             LimitRow("No general ISO bootloader installation — beyond Ventoy 1.1.19; single-image mode still doesn't extract ISOs or build Windows installers")
                             LimitRow("No compressed images (.zip, .gz, .xz) or DMG/VHD conversion")
-                            LimitRow("No Ventoy update-in-place, repair, or ISO copying inside the app — copy ISOs after reconnecting the drive")
+                            LimitRow("Ventoy mode is a fresh install only — no in-place update or repair. To add more ISOs later, copy them from a PC into the Ventoy partition")
                             LimitRow("No UAS-only drives, USB hubs or docks, or optical drives")
                             LimitRow("No flashing while the phone is asleep or the app is swiped away")
                         }
@@ -229,7 +229,7 @@ fun AboutScreen() {
             item(key = "legal") {
                 AboutSection(title = "Legal & licence") {
                     Text(
-                        text = "PowerBoot 1.1.0 · Copyright © 2026 PowerBoot contributors.",
+                        text = "PowerBoot 1.2.0 · Copyright © 2026 PowerBoot contributors.",
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                         color = TextSecondary,
                     )

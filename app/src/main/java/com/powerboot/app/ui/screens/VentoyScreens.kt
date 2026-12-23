@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.StopCircle
@@ -65,6 +66,7 @@ import com.powerboot.app.ui.theme.DangerRed
 import com.powerboot.app.ui.theme.ElectricBlue
 import com.powerboot.app.ui.theme.IceBlue
 import com.powerboot.app.ui.theme.InfoDeep
+import com.powerboot.app.ui.theme.NavyRaised
 import com.powerboot.app.ui.theme.OutlineBlue
 import com.powerboot.app.ui.theme.OutlineSoft
 import com.powerboot.app.ui.theme.SuccessGreen
@@ -74,14 +76,15 @@ import com.powerboot.app.ui.theme.TextSecondary
 import com.powerboot.app.ui.theme.WarningAmber
 import com.powerboot.app.ui.theme.WarningDeep
 
-private val ventoyStages = listOf(
-    VentoyStage.PREPARING,
-    VentoyStage.PARTITION_TABLE,
-    VentoyStage.BOOTLOADER,
-    VentoyStage.DATA_PARTITION,
-    VentoyStage.EFI_PARTITION,
-    VentoyStage.VERIFY,
-)
+private fun ventoyStagesFor(operation: FlashOperationUi.RunningVentoy): List<VentoyStage> = buildList {
+    add(VentoyStage.PREPARING)
+    add(VentoyStage.PARTITION_TABLE)
+    add(VentoyStage.BOOTLOADER)
+    add(VentoyStage.DATA_PARTITION)
+    add(VentoyStage.EFI_PARTITION)
+    if (operation.isoCount > 0) add(VentoyStage.COPYING_ISOS)
+    add(VentoyStage.VERIFY)
+}
 
 @Composable
 fun VentoyProgressScreen(
@@ -190,7 +193,11 @@ fun VentoyProgressScreen(
             }
             Spacer(Modifier.height(14.dp))
             NoticeBox(
-                text = "Keep PowerBoot open and the cable connected. Ventoy is rewriting the partition table and boot sectors; interrupting it can leave the drive incomplete.",
+                text = if (operation.stage == VentoyStage.COPYING_ISOS) {
+                    "Keep PowerBoot open and the cable connected. Interrupting the ISO copy can leave incomplete files on the drive that may fail to boot."
+                } else {
+                    "Keep PowerBoot open and the cable connected. Ventoy is rewriting the partition table and boot sectors; interrupting it can leave the drive incomplete."
+                },
                 tone = NoticeTone.WARNING,
                 title = "Leave the drive plugged in",
             )
@@ -245,6 +252,7 @@ private fun ventoyStageLabel(stage: VentoyStage): String = when (stage) {
     VentoyStage.BOOTLOADER -> "BOOTLOADER"
     VentoyStage.DATA_PARTITION -> "EXFAT DATA PARTITION"
     VentoyStage.EFI_PARTITION -> "VTOYEFI BOOT FILES"
+    VentoyStage.COPYING_ISOS -> "COPYING ISO FILES"
     VentoyStage.VERIFY -> "VERIFYING"
 }
 
@@ -255,13 +263,27 @@ private fun ventoyStageDetail(operation: FlashOperationUi.RunningVentoy): String
     VentoyStage.DATA_PARTITION ->
         "Creating exFAT structures · ${Formatters.bytes(operation.stageDoneBytes)} of ${Formatters.bytes(operation.stageTotalBytes)}"
     VentoyStage.EFI_PARTITION -> "${Formatters.bytes(operation.stageDoneBytes)} of ${Formatters.bytes(operation.stageTotalBytes)} written"
-    VentoyStage.VERIFY -> "Checking sampled sectors of the partition table, bootloader and EFI image."
+    VentoyStage.COPYING_ISOS -> {
+        val name = operation.isoName
+        if (name != null && operation.isoIndex > 0) {
+            "Copying $name (${operation.isoIndex} of ${operation.isoCount}) · " +
+                "${Formatters.bytes(operation.stageDoneBytes)} of ${Formatters.bytes(operation.stageTotalBytes)}"
+        } else {
+            "Writing ISO files into the exFAT data partition · " +
+                "${Formatters.bytes(operation.stageDoneBytes)} of ${Formatters.bytes(operation.stageTotalBytes)}"
+        }
+    }
+    VentoyStage.VERIFY -> if (operation.isoCount > 0) {
+        "Checking sampled sectors of the partition table, bootloader, EFI image and copied ISO files."
+    } else {
+        "Checking sampled sectors of the partition table, bootloader and EFI image."
+    }
 }
 
 @Composable
 private fun VentoyStageTimeline(operation: FlashOperationUi.RunningVentoy) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        ventoyStages.forEach { stage ->
+        ventoyStagesFor(operation).forEach { stage ->
             val complete = stage.ordinal < operation.stage.ordinal
             val active = stage == operation.stage
             Row(
@@ -339,11 +361,18 @@ fun VentoyResultScreen(
         failure?.cancelledByUser == true -> "VENTOY INSTALL STOPPED"
         else -> "VENTOY INSTALL NOT COMPLETE"
     }
-    val title = success?.let { "Multi-ISO drive ready." } ?: failure!!.title
-    val description = if (success != null) {
-        "Ventoy ${success.ventoyVersion} is installed. Copy as many ISO files as you like to the Ventoy partition and choose one from the boot menu."
-    } else {
-        failure!!.message
+    val copiedIsoCount = success?.copiedIsoFiles?.size ?: 0
+    val title = when {
+        failure != null -> failure.title
+        copiedIsoCount > 0 -> "Multi-ISO drive ready."
+        else -> "Ventoy drive ready."
+    }
+    val description = when {
+        failure != null -> failure.message
+        copiedIsoCount > 0 -> "Ventoy ${success!!.ventoyVersion} is installed and $copiedIsoCount ISO file(s) were copied " +
+            "straight into the Ventoy partition. Unplug the drive and boot your PC."
+        else -> "Ventoy ${success!!.ventoyVersion} is installed. Add ISO files to the Ventoy partition later, " +
+            "then choose one from the boot menu."
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -476,6 +505,62 @@ private fun VentoySuccessSummary(success: FlashOperationUi.SucceededVentoy) {
                 title = "Ventoy ${success.ventoyVersion}",
                 subtitle = "Official bundled boot files · Secure Boot chain included",
             )
+            if (success.copiedIsoFiles.isNotEmpty()) {
+                ThinDivider(modifier = Modifier.padding(vertical = 11.dp))
+                val totalIsoBytes = success.copiedIsoFiles.sumOf { it.sizeBytes }
+                VentoyResultRow(
+                    label = "ISO files",
+                    title = "${success.copiedIsoFiles.size} copied to the Ventoy partition",
+                    subtitle = "${Formatters.bytes(totalIsoBytes)} total · ready to pick in Ventoy's boot menu",
+                )
+                Spacer(Modifier.height(9.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = NavyRaised.copy(alpha = 0.55f),
+                    contentColor = TextPrimary,
+                    border = BorderStroke(1.dp, OutlineSoft.copy(alpha = 0.75f)),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        success.copiedIsoFiles.forEach { iso ->
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    tint = BrightCyan,
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .size(16.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = iso.name,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = TextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = Formatters.bytes(iso.sizeBytes),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(14.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
                 MetricCell(
@@ -512,11 +597,19 @@ private fun VentoySuccessSummary(success: FlashOperationUi.SucceededVentoy) {
                         color = BrightCyan,
                     )
                     Spacer(Modifier.height(10.dp))
-                    VentoyNextStep(1, "Unplug and reconnect the drive so Android mounts the new Ventoy exFAT partition.")
-                    Spacer(Modifier.height(8.dp))
-                    VentoyNextStep(2, "Copy your ISO files onto that partition using Files or a PC. Multiple files and folders are fine.")
-                    Spacer(Modifier.height(8.dp))
-                    VentoyNextStep(3, "Boot the PC from this USB drive, then pick an ISO from Ventoy's menu.")
+                    if (success.copiedIsoFiles.isNotEmpty()) {
+                        VentoyNextStep(1, "Unplug the drive and connect it to the PC you want to boot.")
+                        Spacer(Modifier.height(8.dp))
+                        VentoyNextStep(2, "Boot from this USB drive, then choose any of the copied ISO files from Ventoy's menu.")
+                        Spacer(Modifier.height(8.dp))
+                        VentoyNextStep(3, "To add more ISOs later, reconnect the drive to a PC and copy them into the Ventoy partition.")
+                    } else {
+                        VentoyNextStep(1, "Unplug and reconnect the drive so Android mounts the new Ventoy exFAT partition.")
+                        Spacer(Modifier.height(8.dp))
+                        VentoyNextStep(2, "Copy your ISO files onto that partition using Files or a PC. Multiple files and folders are fine.")
+                        Spacer(Modifier.height(8.dp))
+                        VentoyNextStep(3, "Boot the PC from this USB drive, then pick an ISO from Ventoy's menu.")
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -625,4 +718,3 @@ private fun VentoyResultRow(label: String, title: String, subtitle: String) {
         )
     }
 }
-

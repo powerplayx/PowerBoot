@@ -25,6 +25,7 @@ import com.powerboot.app.core.VerificationException
 import com.powerboot.app.core.VentoyFit
 import com.powerboot.app.core.VentoyInstallResult
 import com.powerboot.app.core.VentoyInstaller
+import com.powerboot.app.core.VentoyIsoSource
 import com.powerboot.app.core.VentoyPartitionStyle
 import com.powerboot.app.core.VentoyProgress
 import com.powerboot.app.core.VentoyStage
@@ -86,6 +87,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     @Volatile
     private var lastVentoyStageLogged: VentoyStage? = null
+
+    @Volatile
+    private var lastVentoyIsoLogged: Int = -1
 
     private val logTimeFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).withZone(ZoneId.systemDefault())
@@ -456,6 +460,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         addLog(LogLevel.INFO, "Ventoy partition style: ${style.title}.")
     }
 
+    /**
+     * Adds documents chosen with OpenMultipleDocuments to the queue that will be written into
+     * the Ventoy data partition. Only .iso files with a known, non-zero size are accepted.
+     */
+    fun addVentoyIsos(uris: List<Uri>) {
+        if (state.value.operation !is FlashOperationUi.Idle || uris.isEmpty()) return
+        viewModelScope.launch {
+            val existing = state.value.ventoyIsos.map { it.uriString }.toMutableSet()
+            val added = mutableListOf<VentoyIsoUi>()
+            for (uri in uris) {
+                val key = uri.toString()
+                if (!existing.add(key)) continue
+                imageRepo.persistReadPermission(uri)
+                val info = withContext(Dispatchers.IO) {
+                    runCatching { imageRepo.describeDocument(uri) }.getOrNull()
+                }
+                if (info == null) {
+                    addLog(LogLevel.WARN, "Couldn't read the selected document $key; it was skipped.")
+                    continue
+                }
+                if (!info.name.endsWith(".iso", ignoreCase = true)) {
+                    addLog(LogLevel.WARN, "Skipped ${info.name}: Ventoy multi-ISO mode copies .iso files only.")
+                    continue
+                }
+                if (info.sizeBytes <= 0L) {
+                    addLog(LogLevel.WARN, "Skipped ${info.name}: the file is empty.")
+                    continue
+                }
+                added += VentoyIsoUi(uriString = key, name = info.name, sizeBytes = info.sizeBytes)
+            }
+            if (added.isEmpty()) {
+                showMessage("No new .iso files were added. See the activity log for why.")
+                return@launch
+            }
+            _state.update { current -> current.copy(ventoyIsos = current.ventoyIsos + added) }
+            val queued = state.value.ventoyIsos
+            addLog(
+                LogLevel.INFO,
+                "Added ${added.size} ISO file(s) (${Formatters.bytes(added.sumOf { it.sizeBytes })}). " +
+                    "${queued.size} queued for the Ventoy partition (${Formatters.bytes(queued.sumOf { it.sizeBytes })}).",
+            )
+            val blocker = setupBlocker(state.value)
+            if (blocker != null && state.value.selectedDrive?.isReady == true) showMessage(blocker)
+        }
+    }
+
+    fun removeVentoyIso(uriString: String) {
+        if (state.value.operation !is FlashOperationUi.Idle) return
+        val iso = state.value.ventoyIsos.firstOrNull { it.uriString == uriString } ?: return
+        _state.update { current ->
+            current.copy(ventoyIsos = current.ventoyIsos.filterNot { it.uriString == uriString })
+        }
+        addLog(LogLevel.INFO, "Removed ${iso.name} from the Ventoy ISO queue.")
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Flashing
     // ---------------------------------------------------------------------------------------------
@@ -570,11 +629,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val layout = fit.layout
+        val queuedIsos = snapshot.ventoyIsos
+        val isoSources = queuedIsos.map { iso ->
+            val uri = Uri.parse(iso.uriString)
+            VentoyIsoSource(iso.name, iso.sizeBytes) { imageRepo.openSource(uri) }
+        }
         checksumJob?.cancel()
         checksumJob = null
         cancelRequested.set(false)
         flashStartedAtNanos = System.nanoTime()
         lastVentoyStageLogged = VentoyStage.PREPARING
+        lastVentoyIsoLogged = -1
         _state.update { current ->
             current.copy(
                 tab = AppTab.CREATE,
@@ -592,6 +657,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isCancelling = false,
                     dataPartitionBytes = layout.part1SectorCount * VentoyInstaller.SECTOR_SIZE,
                     efiPartitionBytes = layout.part2SectorCount * VentoyInstaller.SECTOR_SIZE,
+                    isoCount = queuedIsos.size,
                 ),
                 checksum = if (current.checksum is ChecksumUi.Computing) ChecksumUi.None else current.checksum,
             )
@@ -601,7 +667,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "Ventoy install started: Ventoy ${VentoyAssets.VERSION}, ${style.title}, " +
                 "data partition ${Formatters.bytes(layout.part1SectorCount * VentoyInstaller.SECTOR_SIZE)} (exFAT), " +
                 "VTOYEFI ${Formatters.bytes(layout.part2SectorCount * VentoyInstaller.SECTOR_SIZE)} → " +
-                "${drive.displayName} (${Formatters.bytes(probe.capacityBytes)}).",
+                "${drive.displayName} (${Formatters.bytes(probe.capacityBytes)}). " +
+                if (queuedIsos.isEmpty()) {
+                    "No ISO files selected; the Ventoy partition will be empty."
+                } else {
+                    "${queuedIsos.size} ISO file(s), ${Formatters.bytes(queuedIsos.sumOf { it.sizeBytes })}, " +
+                        "will be copied into the Ventoy partition after VTOYEFI is written."
+                },
         )
 
         flashJob = viewModelScope.launch {
@@ -623,6 +695,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             coreImg = payload.coreImg,
                             ventoyDiskImg = payload.ventoyDiskImg,
                             style = style,
+                            isoSources = isoSources,
                             isCancelled = { cancelRequested.get() || !installScope.isActive },
                             onProgress = ::onVentoyProgress,
                         )
@@ -652,8 +725,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 VentoyStage.BOOTLOADER -> addLog(LogLevel.INFO, "Ventoy: installing the GRUB core image…")
                 VentoyStage.DATA_PARTITION -> addLog(LogLevel.INFO, "Ventoy: formatting the exFAT data partition (label Ventoy)…")
                 VentoyStage.EFI_PARTITION -> addLog(LogLevel.INFO, "Ventoy: writing the 32 MB VTOYEFI boot partition…")
+                VentoyStage.COPYING_ISOS -> addLog(LogLevel.INFO, "Ventoy: copying selected ISO files into the exFAT data partition…")
                 VentoyStage.VERIFY -> addLog(LogLevel.INFO, "Ventoy: syncing and verifying the written sectors…")
             }
+        }
+        if (progress.stage == VentoyStage.COPYING_ISOS && progress.fileIndex > 0 && progress.fileIndex != lastVentoyIsoLogged) {
+            lastVentoyIsoLogged = progress.fileIndex
+            addLog(
+                LogLevel.INFO,
+                "Ventoy: copying ${progress.currentFileName ?: "ISO file"} (${progress.fileIndex}/${progress.fileCount})…",
+            )
         }
         _state.update { current ->
             val running = current.operation as? FlashOperationUi.RunningVentoy ?: return@update current
@@ -666,6 +747,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     speedBytesPerSecond = progress.speedBytesPerSecond,
                     etaSeconds = progress.etaSeconds,
                     elapsedMillis = elapsedMillis,
+                    isoName = progress.currentFileName ?: running.isoName,
+                    isoIndex = if (progress.fileIndex > 0) progress.fileIndex else running.isoIndex,
+                    isoCount = if (progress.fileCount > 0) progress.fileCount else running.isoCount,
                 ),
             )
         }
@@ -683,15 +767,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ventoyVersion = VentoyAssets.VERSION,
                     durationMillis = result.durationMillis,
                     averageBytesPerSecond = result.averageBytesPerSecond,
+                    copiedIsoFiles = result.copiedIsoFiles,
                 ),
             )
+        }
+        val copiedLog = if (result.copiedIsoFiles.isEmpty()) {
+            "No ISO files were copied; the Ventoy partition is empty."
+        } else {
+            "${result.copiedIsoFiles.size} ISO file(s) copied (${Formatters.bytes(result.copiedIsoFiles.sumOf { it.sizeBytes })}): " +
+                result.copiedIsoFiles.joinToString(", ") { it.name } + "."
         }
         addLog(
             LogLevel.SUCCESS,
             "Ventoy drive ready: Ventoy ${VentoyAssets.VERSION}, ${result.style.title}, data partition " +
                 "${Formatters.bytes(result.dataPartitionBytes)} (exFAT), VTOYEFI ${Formatters.bytes(result.efiPartitionBytes)}. " +
                 "Completed in ${Formatters.duration(result.durationMillis)} at ${Formatters.speed(result.averageBytesPerSecond)}; " +
-                "written sectors verified.",
+                "written sectors verified. $copiedLog",
         )
     }
 
@@ -962,7 +1053,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         checksumJob?.cancel()
         checksumJob = null
         selectedImageUri = null
-        _state.update { it.copy(image = null, isLoadingImage = false, checksum = ChecksumUi.None) }
+        _state.update {
+            it.copy(
+                image = null,
+                isLoadingImage = false,
+                checksum = ChecksumUi.None,
+                ventoyIsos = emptyList(),
+            )
+        }
     }
 
     // ---------------------------------------------------------------------------------------------

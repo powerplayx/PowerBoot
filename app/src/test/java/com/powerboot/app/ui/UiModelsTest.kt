@@ -6,6 +6,7 @@ import com.powerboot.app.core.ImageFinding
 import com.powerboot.app.core.ImageKind
 import com.powerboot.app.core.FindingSeverity
 import com.powerboot.app.core.VentoyPartitionStyle
+import com.powerboot.app.core.VentoyCopyFit
 import com.powerboot.app.data.DriveProbe
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -206,5 +207,45 @@ class UiModelsTest {
         assertTrue(setupBlocker(largeMbr)!!.contains("GPT"))
         assertNull(setupBlocker(largeMbr.copy(ventoyStyle = VentoyPartitionStyle.GPT)))
         assertTrue(largeMbr.copy(ventoyStyle = VentoyPartitionStyle.GPT).canStartFlash)
+    }
+
+    @Test
+    fun ventoyIsoQueueIsValidatedAgainstTheExfatPartition() {
+        val base = PowerBootUiState(
+            drives = listOf(drive()),
+            selectedDriveId = 7,
+            mode = FlashMode.VENTOY,
+        )
+        val oneIso = base.copy(
+            ventoyIsos = listOf(VentoyIsoUi("content://docs/ubuntu.iso", "ubuntu.iso", 1_000_000L)),
+        )
+        assertNull(setupBlocker(oneIso))
+        assertTrue(oneIso.canStartFlash)
+        val planFit = ventoyCopyFit(oneIso) as VentoyCopyFit.Ready
+        assertEquals(1, planFit.plan.files.size)
+        assertEquals(1_000_000L, planFit.plan.isoBytesTotal)
+        assertTrue(planFit.plan.freeBytesAfterCopy > 0L)
+
+        // A raw-invalid image and an unfinished checksum do not block Ventoy copying.
+        val withBlockedImage = oneIso.copy(
+            image = image(kind = ImageKind.PURE_ISO, rawWritable = false, blocker = "No hybrid MBR."),
+            checksum = ChecksumUi.None,
+        )
+        assertNull(setupBlocker(withBlockedImage))
+
+        val smallDrive = base.copy(
+            drives = listOf(drive(probe = probe.copy(capacityBytes = 64L * 1024 * 1024))),
+            ventoyIsos = listOf(VentoyIsoUi("content://docs/huge.iso", "huge.iso", 40_000_000L)),
+        )
+        assertTrue(setupBlocker(smallDrive)!!.contains("free for files"))
+        assertFalse(smallDrive.canStartFlash)
+        val tooBigPlan = ventoyCopyFit(smallDrive)
+        assertTrue(tooBigPlan is VentoyCopyFit.NotReady)
+
+        val emptyIso = base.copy(
+            ventoyIsos = listOf(VentoyIsoUi("content://docs/empty.iso", "empty.iso", 0L)),
+        )
+        assertTrue(setupBlocker(emptyIso)!!.contains("empty"))
+        assertFalse(emptyIso.canStartFlash)
     }
 }

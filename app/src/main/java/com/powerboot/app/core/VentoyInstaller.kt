@@ -7,6 +7,7 @@
 package com.powerboot.app.core
 
 import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -31,6 +32,7 @@ enum class VentoyStage(val title: String) {
     BOOTLOADER("Installing Ventoy bootloader"),
     DATA_PARTITION("Formatting exFAT data partition"),
     EFI_PARTITION("Writing VTOYEFI boot files"),
+    COPYING_ISOS("Copying ISO files"),
     VERIFY("Verifying written sectors"),
 }
 
@@ -41,6 +43,9 @@ data class VentoyProgress(
     val overallFraction: Float,
     val speedBytesPerSecond: Long,
     val etaSeconds: Long?,
+    val currentFileName: String? = null,
+    val fileIndex: Int = 0,
+    val fileCount: Int = 0,
 )
 
 data class VentoyLayout(
@@ -60,6 +65,19 @@ data class VentoyInstallResult(
     val durationMillis: Long,
     val averageBytesPerSecond: Long,
     val totalBytesWritten: Long,
+    val copiedIsoFiles: List<CopiedIsoInfo> = emptyList(),
+)
+
+/** A selected ISO. [openSource] is called on the installer thread and must return a fresh stream. */
+class VentoyIsoSource(
+    val name: String,
+    val sizeBytes: Long,
+    val openSource: () -> InputStream,
+)
+
+data class CopiedIsoInfo(
+    val name: String,
+    val sizeBytes: Long,
 )
 
 sealed interface VentoyFit {
@@ -83,6 +101,7 @@ class VentoyInstaller(
         coreImg: ByteArray,
         ventoyDiskImg: ByteArray,
         style: VentoyPartitionStyle,
+        isoSources: List<VentoyIsoSource> = emptyList(),
         isCancelled: () -> Boolean = { false },
         onProgress: (VentoyProgress) -> Unit = {},
     ): VentoyInstallResult {
@@ -97,10 +116,40 @@ class VentoyInstaller(
         val coreBytes = (coreSectors * SECTOR_SIZE).toInt()
         requirePayloadSizes(bootImg, coreImg, ventoyDiskImg, coreBytes)
 
-        val spc = VentoyExFatFormatter.sectorsPerCluster(layout.part1SectorCount)
-        val exfat = VentoyExFatFormatter.computeVolumeLayout(layout.part1SectorCount, spc)
-        val exfatPlannedBytes = exfatPlannedBytes(spc, exfat)
-        val plannedBytes = 512L + (if (useGpt) 34L * SECTOR_SIZE else 0L) + coreBytes + exfatPlannedBytes + EFI_PARTITION_BYTES
+        val copyFit = VentoyExFatPlanner.plan(
+            layout,
+            isoSources.map { IsoFileSpec(it.name, it.sizeBytes) },
+        )
+        if (copyFit is VentoyCopyFit.NotReady) throw FlashException(copyFit.reason)
+        val exfatPlan = (copyFit as VentoyCopyFit.Ready).plan
+        val spc = exfatPlan.sectorsPerCluster
+        val exfat = exfatPlan.volume
+        val exfatPlannedBytes = VentoyExFatPlanner.exfatMetadataBytes(exfatPlan)
+        val plannedBytes = 512L + (if (useGpt) 34L * SECTOR_SIZE else 0L) + coreBytes + exfatPlannedBytes +
+            EFI_PARTITION_BYTES + exfatPlan.isoBytesTotal
+        val hasIsos = exfatPlan.files.isNotEmpty()
+        val stageWeights = mapOf(
+            VentoyStage.PARTITION_TABLE to 0.02f,
+            VentoyStage.BOOTLOADER to 0.08f,
+            VentoyStage.DATA_PARTITION to 0.10f,
+            VentoyStage.EFI_PARTITION to if (hasIsos) 0.26f else 0.76f,
+            VentoyStage.COPYING_ISOS to if (hasIsos) 0.50f else 0f,
+            VentoyStage.VERIFY to 0.04f,
+        )
+        val stageStarts = HashMap<VentoyStage, Float>()
+        var cumulativeWeight = 0f
+        for (stage in listOf(
+            VentoyStage.PARTITION_TABLE,
+            VentoyStage.BOOTLOADER,
+            VentoyStage.DATA_PARTITION,
+            VentoyStage.EFI_PARTITION,
+            VentoyStage.COPYING_ISOS,
+            VentoyStage.VERIFY,
+        )) {
+            stageStarts[stage] = cumulativeWeight
+            cumulativeWeight += stageWeights.getValue(stage)
+        }
+        check(kotlin.math.abs(cumulativeWeight - 1f) < 0.0001f) { "Ventoy stage weights must add up to 100%" }
 
         val startedAt = nanoClock()
         var lastReportAt = startedAt - progressIntervalNanos
@@ -112,13 +161,17 @@ class VentoyInstaller(
             stageTotal: Long,
             stageFraction: Float,
             force: Boolean = false,
+            currentFile: String? = null,
+            fileIndex: Int = 0,
+            fileCount: Int = 0,
         ) {
             val now = nanoClock()
             if (!force && now - lastReportAt < progressIntervalNanos) return
             lastReportAt = now
             val elapsedNanos = (now - startedAt).coerceAtLeast(1L)
             val speed = (processedBytes.toDouble() / (elapsedNanos / 1_000_000_000.0)).toLong()
-            val overall = stageOverallFraction(stage, stageFraction.coerceIn(0f, 1f))
+            val overall = ((stageStarts[stage] ?: 0f) + (stageWeights[stage] ?: 0f) * stageFraction.coerceIn(0f, 1f))
+                .coerceIn(0f, 1f)
             val etaSeconds = when {
                 stage == VentoyStage.VERIFY || overall >= 1f -> 0L
                 speed > 0L -> {
@@ -135,6 +188,9 @@ class VentoyInstaller(
                     overallFraction = overall,
                     speedBytesPerSecond = speed,
                     etaSeconds = etaSeconds,
+                    currentFileName = currentFile,
+                    fileIndex = fileIndex,
+                    fileCount = fileCount,
                 ),
             )
         }
@@ -179,7 +235,7 @@ class VentoyInstaller(
             // 3. exFAT data partition metadata.
             ensureNotCancelled(isCancelled)
             var lastDataProgress = 0L
-            formatDataPartition(device, layout, spc, exfat, exfatPlannedBytes, isCancelled) { done ->
+            formatDataPartition(device, layout, exfatPlan, exfatPlannedBytes, isCancelled) { done ->
                 processedBytes += done - lastDataProgress
                 lastDataProgress = done
                 report(
@@ -212,10 +268,85 @@ class VentoyInstaller(
             }
             report(VentoyStage.EFI_PARTITION, EFI_PARTITION_BYTES, EFI_PARTITION_BYTES, 1f, force = true)
 
-            // 5. Make writes durable and verify samples from every written region.
+            // 5. Copy the selected ISO files directly into the exFAT data partition. Their
+            // directory entries, allocation bitmap bits and root-directory FAT chain were
+            // written in step 3; file data is not written until VTOYEFI is complete.
+            val copiedIsoFiles = ArrayList<CopiedIsoInfo>(exfatPlan.files.size)
+            val isoRuntime = ArrayList<IsoRuntimeSample>(exfatPlan.files.size)
+            if (hasIsos) {
+                report(
+                    VentoyStage.COPYING_ISOS, 0L, exfatPlan.isoBytesTotal, 0f, force = true,
+                    currentFile = exfatPlan.files.first().name, fileIndex = 1, fileCount = exfatPlan.files.size,
+                )
+                var isoCopiedBytes = 0L
+                for ((index, planned) in exfatPlan.files.withIndex()) {
+                    ensureNotCancelled(isCancelled)
+                    val source = isoSources[index]
+                    val sampleLength = minOf(SECTOR_SIZE.toLong(), planned.sizeBytes).toInt()
+                    val firstSample = ByteArray(SECTOR_SIZE)
+                    val dataByteOffset = clusterDataByteOffset(layout, exfatPlan, planned.firstCluster)
+                    var fileDone = 0L
+                    val stream = try {
+                        source.openSource()
+                    } catch (e: IOException) {
+                        throw FlashException("Couldn't open ${planned.name}: ${e.message ?: "read error"}", e)
+                    }
+                    stream.use { input ->
+                        val buffer = ByteArray(COPY_CHUNK_BYTES)
+                        while (fileDone < planned.sizeBytes) {
+                            ensureNotCancelled(isCancelled)
+                            val want = minOf(buffer.size.toLong(), planned.sizeBytes - fileDone).toInt()
+                            var filled = 0
+                            while (filled < want) {
+                                val read = try {
+                                    input.read(buffer, filled, want - filled)
+                                } catch (e: IOException) {
+                                    throw FlashException("Couldn't read ${planned.name}: ${e.message ?: "read error"}", e)
+                                }
+                                if (read < 0) break
+                                filled += read
+                            }
+                            if (filled < want) {
+                                throw FlashException(
+                                    "${planned.name} ended early while copying. The file may have changed; select it again.",
+                                )
+                            }
+                            if (fileDone == 0L) buffer.copyInto(firstSample, 0, 0, minOf(sampleLength, filled))
+                            val writeLength = ((filled + SECTOR_SIZE - 1) / SECTOR_SIZE) * SECTOR_SIZE
+                            if (writeLength > filled) buffer.fill(0, filled, writeLength)
+                            device.write(dataByteOffset + fileDone, buffer, 0, writeLength)
+                            fileDone += filled
+                            isoCopiedBytes += filled
+                            processedBytes += filled
+                            report(
+                                VentoyStage.COPYING_ISOS, isoCopiedBytes, exfatPlan.isoBytesTotal,
+                                isoCopiedBytes.toFloat() / exfatPlan.isoBytesTotal.toFloat(),
+                                currentFile = planned.name, fileIndex = index + 1, fileCount = exfatPlan.files.size,
+                            )
+                        }
+                        val extra = try {
+                            input.read()
+                        } catch (e: IOException) {
+                            throw FlashException("Couldn't read ${planned.name}: ${e.message ?: "read error"}", e)
+                        }
+                        if (extra >= 0) {
+                            throw FlashException("${planned.name} grew while copying. Select the file again.")
+                        }
+                    }
+                    copiedIsoFiles += CopiedIsoInfo(planned.name, planned.sizeBytes)
+                    isoRuntime += IsoRuntimeSample(planned, dataByteOffset, firstSample, sampleLength)
+                    report(
+                        VentoyStage.COPYING_ISOS, isoCopiedBytes, exfatPlan.isoBytesTotal,
+                        isoCopiedBytes.toFloat() / exfatPlan.isoBytesTotal.toFloat(), force = true,
+                        currentFile = planned.name, fileIndex = index + 1, fileCount = exfatPlan.files.size,
+                    )
+                }
+            }
+
+            // 6. Make writes durable and verify samples from every written region.
             ensureNotCancelled(isCancelled)
             device.flush()
-            val verifyTotal = 7L
+            val verifyTotal = 7L + isoRuntime.size * 2L
             var verified = 0L
             report(VentoyStage.VERIFY, 0L, verifyTotal, 0f, force = true)
             verifyBootSector(device, 0L, expectGptProtective = useGpt, expectMbrLayout = !useGpt)
@@ -256,6 +387,28 @@ class VentoyInstaller(
                 "VTOYEFI end",
             )
             verified++ // The three VTOYEFI samples form the final verification group.
+            val rootDirectoryByteOffset = exfatClusterByteOffset(layout, exfatPlan, exfat.rootDirFirstCluster.toLong())
+            for (sample in isoRuntime) {
+                ensureNotCancelled(isCancelled)
+                verifyBytesAt(
+                    device,
+                    rootDirectoryByteOffset + sample.planned.rootSlot.toLong() * 32L,
+                    sample.planned.entrySet,
+                    "ISO directory entry for ${sample.planned.name}",
+                )
+                verified++
+                verifyBytesAt(
+                    device,
+                    sample.dataByteOffset,
+                    sample.firstSample,
+                    "copied data for ${sample.planned.name}",
+                    sample.sampleLength,
+                )
+                verified++
+                report(
+                    VentoyStage.VERIFY, verified, verifyTotal, verified.toFloat() / verifyTotal.toFloat(),
+                )
+            }
             ensureNotCancelled(isCancelled)
             device.flush()
             report(VentoyStage.VERIFY, verifyTotal, verifyTotal, 1f, force = true)
@@ -270,12 +423,20 @@ class VentoyInstaller(
                 durationMillis = durationMillis,
                 averageBytesPerSecond = averageSpeed,
                 totalBytesWritten = processedBytes,
+                copiedIsoFiles = copiedIsoFiles,
             )
         } catch (e: FlashCancelledException) {
             runCatching { device.flush() }
             throw e
         }
     }
+
+    private data class IsoRuntimeSample(
+        val planned: PlannedIsoFile,
+        val dataByteOffset: Long,
+        val firstSample: ByteArray,
+        val sampleLength: Int,
+    )
 
     private fun requirePayloadSizes(bootImg: ByteArray, coreImg: ByteArray, ventoyDiskImg: ByteArray, coreBytes: Int) {
         if (bootImg.size < MBR_BOOT_CODE_BYTES) throw FlashException("The bundled Ventoy boot image is invalid.")
@@ -292,13 +453,14 @@ class VentoyInstaller(
     private fun formatDataPartition(
         device: BlockDevice,
         layout: VentoyLayout,
-        spc: Int,
-        exfat: VentoyExFatFormatter.VolumeLayout,
+        plan: VentoyExFatPlan,
         plannedBytes: Long,
         isCancelled: () -> Boolean,
         onBytes: (Long) -> Unit,
     ) {
         val part1Start = layout.part1StartSector
+        val spc = plan.sectorsPerCluster
+        val exfat = plan.volume
         var done = 0L
         fun wrote(count: Int, data: ByteArray, sectorOffset: Long) {
             writeAll(device, (part1Start + sectorOffset) * SECTOR_SIZE, data)
@@ -330,13 +492,15 @@ class VentoyInstaller(
         while (fatSector < exfat.fatLengthSectors) {
             ensureNotCancelled(isCancelled)
             val count = minOf(2048, exfat.fatLengthSectors - fatSector)
-            val fatChunk = VentoyExFatFormatter.buildFatRange(exfat, fatSector, count)
-            wrote(fatChunk.size, fatChunk, (24L + fatSector) * SECTOR_SIZE / SECTOR_SIZE)
+            val fatChunk = VentoyExFatFormatter.buildFatRange(
+                exfat, fatSector, count, rootClusterCount = plan.rootClusterCount,
+            )
+            wrote(fatChunk.size, fatChunk, VentoyExFatFormatter.FAT_OFFSET_SECTORS.toLong() + fatSector)
             fatSector += count
         }
 
         val bitmapOffset = exfat.clusterHeapOffsetSectors + (exfat.bitmapFirstCluster - 2L) * spc
-        val bitmap = VentoyExFatFormatter.buildAllocationBitmap(spc, exfat)
+        val bitmap = VentoyExFatFormatter.buildAllocationBitmap(spc, exfat, plan.usedClusterCount)
         ensureNotCancelled(isCancelled)
         wrote(bitmap.size, bitmap, bitmapOffset)
 
@@ -346,16 +510,20 @@ class VentoyInstaller(
         wrote(upcase.size, upcase, upcaseOffset)
 
         val rootOffset = exfat.clusterHeapOffsetSectors + (exfat.rootDirFirstCluster - 2L) * spc
-        val root = VentoyExFatFormatter.buildRootDirectoryCluster(spc, exfat)
+        val root = VentoyExFatPlanner.buildRootDirectory(plan)
         ensureNotCancelled(isCancelled)
         wrote(root.size, root, rootOffset)
         check(done == plannedBytes) { "exFAT progress mismatch: $done != $plannedBytes" }
     }
 
-    private fun exfatPlannedBytes(spc: Int, exfat: VentoyExFatFormatter.VolumeLayout): Long =
-        24L * SECTOR_SIZE +
-            exfat.fatLengthSectors.toLong() * SECTOR_SIZE +
-            spc.toLong() * SECTOR_SIZE * (exfat.bitmapClusterCount + exfat.upcaseClusterCount + 1)
+    private fun exfatClusterByteOffset(layout: VentoyLayout, plan: VentoyExFatPlan, cluster: Long): Long {
+        require(cluster >= 2L) { "Invalid exFAT cluster $cluster" }
+        val clusterOffsetSectors = plan.volume.clusterHeapOffsetSectors + (cluster - 2L) * plan.sectorsPerCluster
+        return (layout.part1StartSector + clusterOffsetSectors) * SECTOR_SIZE
+    }
+
+    private fun clusterDataByteOffset(layout: VentoyLayout, plan: VentoyExFatPlan, firstCluster: Int): Long =
+        exfatClusterByteOffset(layout, plan, firstCluster.toLong())
 
     private fun createBootCode(bootImg: ByteArray, useGpt: Boolean): ByteArray {
         val code = bootImg.copyOf(MBR_BOOT_CODE_BYTES)
@@ -609,6 +777,25 @@ class VentoyInstaller(
         }
     }
 
+    private fun verifyBytesAt(
+        device: BlockDevice,
+        byteOffset: Long,
+        expected: ByteArray,
+        label: String,
+        expectedLength: Int = expected.size,
+    ) {
+        val alignedStart = byteOffset - (byteOffset % SECTOR_SIZE)
+        val prefix = (byteOffset - alignedStart).toInt()
+        val needed = prefix + expectedLength
+        val buffer = ByteArray(((needed + SECTOR_SIZE - 1) / SECTOR_SIZE) * SECTOR_SIZE)
+        device.read(alignedStart, buffer)
+        for (index in 0 until expectedLength) {
+            if (buffer[prefix + index] != expected[index]) {
+                throw FlashException("Ventoy verification failed: $label does not match what was written.")
+            }
+        }
+    }
+
     private fun writeLeInt(target: ByteArray, offset: Int, value: Int) {
         target[offset] = (value and 0xFF).toByte()
         target[offset + 1] = ((value ushr 8) and 0xFF).toByte()
@@ -641,11 +828,7 @@ class VentoyInstaller(
         private const val CORE_IMG_BLOCKLIST_OFFSET = 0x1F4
         private const val WRITE_CHUNK_BYTES = 128 * 1024
         private const val EFI_WRITE_CHUNK = 128 * 1024
-        private const val PARTITION_TABLE_WEIGHT = 0.02f
-        private const val BOOTLOADER_WEIGHT = 0.08f
-        private const val DATA_WEIGHT = 0.10f
-        private const val EFI_WEIGHT = 0.76f
-        private const val VERIFY_WEIGHT = 0.04f
+        private const val COPY_CHUNK_BYTES = 512 * 1024
 
         fun computeLayout(
             diskSectors: Long,
@@ -703,13 +886,5 @@ class VentoyInstaller(
             return VentoyFit.Ready(layout)
         }
 
-        private fun stageOverallFraction(stage: VentoyStage, fraction: Float): Float = when (stage) {
-            VentoyStage.PREPARING -> 0f
-            VentoyStage.PARTITION_TABLE -> PARTITION_TABLE_WEIGHT * fraction
-            VentoyStage.BOOTLOADER -> PARTITION_TABLE_WEIGHT + BOOTLOADER_WEIGHT * fraction
-            VentoyStage.DATA_PARTITION -> PARTITION_TABLE_WEIGHT + BOOTLOADER_WEIGHT + DATA_WEIGHT * fraction
-            VentoyStage.EFI_PARTITION -> PARTITION_TABLE_WEIGHT + BOOTLOADER_WEIGHT + DATA_WEIGHT + EFI_WEIGHT * fraction
-            VentoyStage.VERIFY -> 1f - VERIFY_WEIGHT + VERIFY_WEIGHT * fraction
-        }
     }
 }

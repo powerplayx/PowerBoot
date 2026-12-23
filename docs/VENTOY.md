@@ -3,7 +3,7 @@
 PowerBoot can prepare a USB drive in two ways:
 
 1. **Single image** — write one raw disk image or hybrid ISO directly to the drive (the original PowerBoot flow).
-2. **Ventoy multi-ISO** — install Ventoy 1.1.19's boot chain and create an exFAT **Ventoy** data partition plus a 32 MB **VTOYEFI** partition. After reconnecting the drive, copy as many ISO files as you want onto the Ventoy partition and choose one from Ventoy's boot menu.
+2. **Ventoy multi-ISO** — install Ventoy 1.1.19's boot chain and create an exFAT **Ventoy** data partition plus a 32 MB **VTOYEFI** partition. Choose one or more `.iso` files in the app before starting: after VTOYEFI is written, PowerBoot copies them straight into the Ventoy partition. You can then boot the drive and pick one from Ventoy's menu without Android ever mounting the second partition.
 
 ## What Ventoy mode writes
 
@@ -23,6 +23,18 @@ The data partition ends immediately before the 32 MiB VTOYEFI partition; its sta
 
 The exFAT formatter builds the main/backup boot regions with valid checksums, the FAT, allocation bitmap, upcase table and root directory (including the `Ventoy` volume label), following the approach used by Ventoid. The EFI image is the unmodified upstream 32 MiB `ventoy.disk.img`; it includes Ventoy's Secure Boot chain.
 
+## ISO queue and direct exFAT copying
+
+This is how PowerBoot avoids relying on Android to mount the second partition:
+
+1. In the Ventoy setup card, **Add ISOs** opens Android's multi-document picker. Only `.iso` files with a known, non-zero size are queued. The queue shows each file and size and lets you remove items before starting.
+2. `VentoyExFatPlanner` checks the selected files against the free exFAT space. It sanitizes names for exFAT (invalid characters become `_`, trailing dots/spaces are removed, duplicates get ` (2)` etc., and long names are truncated to 255 UTF-16 units while keeping the extension).
+3. The planner allocates a contiguous cluster run for every ISO, flags each stream **NoFatChain**, writes a File directory entry (0x85), Stream Extension (0xC0) and as many File Name entries (0xC1) as needed, calculates `SetChecksum` and `NameHash`, and marks all allocated clusters in the allocation bitmap. Extra root-directory clusters are FAT-chained automatically and entry sets may cross cluster boundaries, as permitted by exFAT.
+4. The install writes the partition table, GRUB, exFAT structures and the full VTOYEFI image. Only then does the **Copying ISO files** stage begin: each ISO is read from its Android document URI in 512 KiB chunks and written straight into its preallocated clusters, with padding to a 512-byte boundary at the end. A source that ends early or grows beyond its reported size fails the install.
+5. After syncing, PowerBoot verifies sampled boot sector/GPT/core/exFAT/VTOYEFI regions plus each ISO's directory entry bytes and first 512 bytes. It does **not** read back or hash every byte of the copied ISOs.
+
+There is no separate FAT chain for file data (that is what the NoFatChain flag means). Only the root directory extension uses additional FAT entries beyond the metadata the base formatter already creates. The source files are never modified and no temporary copy is made on the phone.
+
 ## Bundled files and integrity
 
 All Ventoy files under `app/src/main/assets/ventoy/` come unmodified from `ventoy-1.1.19-linux.tar.gz` (archive SHA-256 `7eaa775fc5ecaef75ee81b5f0e98c976560db8e1d4032190ea8d70144da1e4a9`):
@@ -35,15 +47,17 @@ All Ventoy files under `app/src/main/assets/ventoy/` come unmodified from `vento
 | decompressed `core.img` | `6859cac8791ddddf96baa60b914efa2ef1a5b2d51c4ce91dc190eff5ffbccd23` |
 | decompressed `ventoy.disk.img` | `3fa7895d8128cd9965e674c8eeb01737d20e3271ee3f9888e2715840139b6d4f` |
 
-`VentoyAssets` checks these digests every time it loads the payload, and the installer samples the written partition table, bootloader, exFAT metadata and EFI image to verify that the drive kept the writes.
+`VentoyAssets` checks these digests every time it loads the payload, and the installer samples the written partition table, bootloader, exFAT metadata, EFI image and copied-ISO directory entries/first sectors to verify that the drive kept the writes.
 
 ## After installation
 
-Ventoy itself is designed to boot ISO files copied to its data partition. PowerBoot therefore installs the boot environment first:
+Ventoy boots ISO files placed on its data partition. With PowerBoot 1.2.0's direct copy, those files are already there when the result screen says **Multi-ISO drive ready**:
 
-1. Unplug and reconnect the drive so Android mounts the new exFAT partition labelled **Ventoy**.
-2. Copy your `.iso` files onto that partition with Android's Files app, a PC, or any file manager. Files larger than 4 GiB require exFAT, which PowerBoot creates.
-3. Boot the target PC. Select the USB drive in the firmware boot menu, then select an ISO from Ventoy's menu.
+1. Check the result's list of copied ISO files. Unplug the drive; you do not need to reconnect it to Android and the second partition does not have to be mountable there.
+2. Boot the target PC. Select the USB drive in the firmware boot menu, then select one of the copied ISOs from Ventoy's menu. Files larger than 4 GiB fit because the data partition is exFAT.
+3. To add more ISOs later, connect the drive to a PC and copy them into the exFAT partition labelled **Ventoy**, or run a fresh Ventoy install in PowerBoot with a new ISO queue (a fresh install erases the drive). No reformatting is needed just to add an ISO.
+
+If you chose **Install Ventoy** with no ISOs selected, the result still explains how to copy them later from a PC. PowerBoot also tells you if the selected files don't fit, the source changed while copying, or the ISO ended early; the drive is then incomplete and should be prepared again.
 
 PowerBoot does not download ISOs or validate whether a given ISO is Ventoy-compatible. Boot success also depends on the PC's firmware, Secure Boot state, and the image. On a Secure Boot PC the first Ventoy boot may require enrolling Ventoy's key in MOK Manager.
 
@@ -51,4 +65,3 @@ PowerBoot does not download ISOs or validate whether a given ISO is Ventoy-compa
 
 - Upstream Ventoy 1.1.19 by the Ventoy project and contributors (GPL-3.0): <https://github.com/ventoy/Ventoy>.
 - The exFAT builder and install sequence were adapted from [Ventoid](https://github.com/GPLaider/Ventoid) (GPL-3.0-only); see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
-

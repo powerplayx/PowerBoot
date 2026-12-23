@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -43,6 +44,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -77,6 +79,7 @@ import com.powerboot.app.core.FindingSeverity
 import com.powerboot.app.core.Formatters
 import com.powerboot.app.core.ImageKind
 import com.powerboot.app.core.VentoyFit
+import com.powerboot.app.core.VentoyCopyFit
 import com.powerboot.app.core.VentoyInstaller
 import com.powerboot.app.core.VentoyLayout
 import com.powerboot.app.core.VentoyPartitionStyle
@@ -86,6 +89,7 @@ import com.powerboot.app.ui.ChecksumUi
 import com.powerboot.app.ui.DriveUi
 import com.powerboot.app.ui.FlashMode
 import com.powerboot.app.ui.PowerBootUiState
+import com.powerboot.app.ui.VentoyIsoUi
 import com.powerboot.app.ui.canStartFlash
 import com.powerboot.app.ui.components.AccentPill
 import com.powerboot.app.ui.components.BrandHeader
@@ -100,6 +104,7 @@ import com.powerboot.app.ui.components.StepHeader
 import com.powerboot.app.ui.components.ThinDivider
 import com.powerboot.app.ui.setupBlocker
 import com.powerboot.app.ui.ventoyFit
+import com.powerboot.app.ui.ventoyCopyFit
 import com.powerboot.app.ui.theme.BrightCyan
 import com.powerboot.app.ui.theme.DangerDeep
 import com.powerboot.app.ui.theme.DangerRed
@@ -133,6 +138,8 @@ fun CreateScreen(
     onFlashClick: () -> Unit,
     onModeChange: (FlashMode) -> Unit = {},
     onVentoyStyleChange: (VentoyPartitionStyle) -> Unit = {},
+    onAddVentoyIsos: () -> Unit = {},
+    onRemoveVentoyIso: (String) -> Unit = {},
 ) {
     var confirmVisible by remember { mutableStateOf(false) }
     var confirmVentoyVisible by remember { mutableStateOf(false) }
@@ -199,6 +206,8 @@ fun CreateScreen(
                     VentoySetupSection(
                         state = state,
                         onStyleChange = onVentoyStyleChange,
+                        onAddIsos = onAddVentoyIsos,
+                        onRemoveIso = onRemoveVentoyIso,
                         onInstallClick = {
                             if (state.canStartFlash) confirmVentoyVisible = true else onFlashClick()
                         },
@@ -237,6 +246,7 @@ fun CreateScreen(
             drive = drive,
             style = state.ventoyStyle,
             layout = fit.layout,
+            isos = state.ventoyIsos,
             onDismiss = { confirmVentoyVisible = false },
             onConfirm = {
                 confirmVentoyVisible = false
@@ -405,15 +415,20 @@ private fun ModeCard(
 private fun VentoySetupSection(
     state: PowerBootUiState,
     onStyleChange: (VentoyPartitionStyle) -> Unit,
+    onAddIsos: () -> Unit,
+    onRemoveIso: (String) -> Unit,
     onInstallClick: () -> Unit,
 ) {
     val fit = ventoyFit(state)
+    val copyFit = ventoyCopyFit(state)
+    val isos = state.ventoyIsos
+    val isoTotalBytes = isos.sumOf { it.sizeBytes }
     val blocker = setupBlocker(state)
     Column {
         StepHeader(
             number = "02",
             title = "Ventoy multi-ISO setup",
-            subtitle = "Install Ventoy once. Copy as many ISO files as you like to the Ventoy partition and choose one at boot.",
+            subtitle = "Install Ventoy once and copy your selected ISO files straight into its data partition. Add more from a PC later.",
         )
         Spacer(Modifier.height(12.dp))
         Panel(padding = 16.dp) {
@@ -440,6 +455,68 @@ private fun VentoySetupSection(
                             color = TextSecondary,
                         )
                     }
+                }
+                Spacer(Modifier.height(15.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "ISO FILES TO COPY",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                        color = TextMuted,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuietActionButton(
+                        text = if (isos.isEmpty()) "Add ISOs" else "Add more",
+                        icon = Icons.Rounded.FolderOpen,
+                        onClick = onAddIsos,
+                        tint = BrightCyan,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                if (isos.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = NavyRaised.copy(alpha = 0.42f),
+                        contentColor = TextSecondary,
+                        border = BorderStroke(1.dp, OutlineSoft.copy(alpha = 0.72f)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 11.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Description,
+                                contentDescription = null,
+                                tint = BrightCyan,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(17.dp),
+                            )
+                            Spacer(Modifier.width(9.dp))
+                            Text(
+                                text = "No ISOs selected yet. Add .iso files and PowerBoot will copy them into the Ventoy partition after VTOYEFI is written — no need to find the partition on Android.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        isos.forEach { iso ->
+                            VentoyIsoRow(iso = iso, onRemove = onRemoveIso)
+                        }
+                    }
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        text = "${isos.size} ISO file${if (isos.size == 1) "" else "s"} · ${Formatters.bytes(isoTotalBytes)}. " +
+                            "PowerBoot copies ${if (isos.size == 1) "it" else "them"} after VTOYEFI is written.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                    )
                 }
                 Spacer(Modifier.height(15.dp))
                 Text(
@@ -471,13 +548,27 @@ private fun VentoySetupSection(
                         title = "Can't use Ventoy with this drive",
                     )
 
-                    is VentoyFit.Ready -> VentoyLayoutPreview(fit.layout, state.ventoyStyle)
+                    is VentoyFit.Ready -> {
+                        VentoyLayoutPreview(fit.layout, state.ventoyStyle, copyFit)
+                        if (copyFit is VentoyCopyFit.NotReady) {
+                            Spacer(Modifier.height(10.dp))
+                            NoticeBox(
+                                text = copyFit.reason,
+                                tone = NoticeTone.ERROR,
+                                title = "Selected ISO files don't fit",
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 NoticeBox(
-                    text = "After installation, unplug and reconnect the drive so Android mounts the new Ventoy exFAT partition. Then copy your ISO files to that partition with Files or a PC.",
+                    text = if (isos.isEmpty()) {
+                        "No ISO files are selected. Ventoy will still be installed, but its data partition will be empty. Add ISOs now, or copy them from a PC later after reconnecting the drive."
+                    } else {
+                        "Your selected ISO files are written directly into the Ventoy exFAT partition after VTOYEFI is created. You don't need to find or mount that partition on Android. Then unplug the drive and boot your PC."
+                    },
                     tone = NoticeTone.INFO,
-                    title = "After installation",
+                    title = if (isos.isEmpty()) "Installing without ISO files" else "ISOs are copied for you",
                 )
             }
         }
@@ -506,7 +597,11 @@ private fun VentoySetupSection(
             Spacer(Modifier.height(10.dp))
         }
         GradientActionButton(
-            text = "Install Ventoy",
+            text = if (isos.isEmpty()) {
+                "Install Ventoy"
+            } else {
+                "Install Ventoy & copy ${isos.size} ISO${if (isos.size == 1) "" else "s"}"
+            },
             icon = Icons.Rounded.Storage,
             onClick = onInstallClick,
             enabled = state.canStartFlash,
@@ -526,10 +621,72 @@ private fun VentoySetupSection(
             )
             Spacer(Modifier.width(7.dp))
             Text(
-                text = "Every partition and file on the selected drive will be erased. Keep the drive connected until the result screen appears.",
+                text = if (isos.isEmpty()) {
+                    "Every partition and file on the selected drive will be erased. Keep the drive connected until the result screen appears."
+                } else {
+                    "Every partition and file on the selected drive will be erased, then your ${isos.size} selected ISO file${if (isos.size == 1) "" else "s"} will be copied. Keep the drive connected until the result screen appears."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = TextMuted,
             )
+        }
+    }
+}
+
+@Composable
+private fun VentoyIsoRow(
+    iso: VentoyIsoUi,
+    onRemove: (String) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = NavyRaised.copy(alpha = 0.55f),
+        contentColor = TextPrimary,
+        border = BorderStroke(1.dp, OutlineSoft.copy(alpha = 0.75f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 11.dp, top = 8.dp, bottom = 8.dp, end = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Description,
+                contentDescription = null,
+                tint = BrightCyan,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(9.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = iso.name,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                    ),
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = Formatters.bytes(iso.sizeBytes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
+            }
+            IconButton(
+                onClick = { onRemove(iso.uriString) },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Remove ${iso.name}",
+                    tint = TextMuted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
@@ -587,7 +744,8 @@ private fun VentoyStyleOption(
 }
 
 @Composable
-private fun VentoyLayoutPreview(layout: VentoyLayout, style: VentoyPartitionStyle) {
+private fun VentoyLayoutPreview(layout: VentoyLayout, style: VentoyPartitionStyle, copyFit: VentoyCopyFit?) {
+    val plan = (copyFit as? VentoyCopyFit.Ready)?.plan
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = NavyRaised.copy(alpha = 0.55f),
@@ -610,6 +768,20 @@ private fun VentoyLayoutPreview(layout: VentoyLayout, style: VentoyPartitionStyl
                 label = "Boot environment",
                 value = "${style.title}  ·  Secure Boot chain included",
             )
+            VentoyLayoutRow(
+                label = "ISO files to copy",
+                value = if (plan == null || plan.files.isEmpty()) {
+                    "None selected"
+                } else {
+                    "${plan.files.size}  ·  ${Formatters.bytes(plan.isoBytesTotal)}"
+                },
+            )
+            if (plan != null) {
+                VentoyLayoutRow(
+                    label = "Free after copying",
+                    value = Formatters.bytes(plan.freeBytesAfterCopy),
+                )
+            }
         }
     }
 }
@@ -1510,6 +1682,7 @@ private fun ConfirmVentoyDialog(
     drive: DriveUi,
     style: VentoyPartitionStyle,
     layout: VentoyLayout,
+    isos: List<VentoyIsoUi>,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -1517,6 +1690,7 @@ private fun ConfirmVentoyDialog(
     val capacity = drive.capacityBytes ?: 0L
     val dataBytes = layout.part1SectorCount * VentoyInstaller.SECTOR_SIZE
     val efiBytes = layout.part2SectorCount * VentoyInstaller.SECTOR_SIZE
+    val isoTotalBytes = isos.sumOf { it.sizeBytes }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1567,7 +1741,12 @@ private fun ConfirmVentoyDialog(
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "This replaces the partition table and every file on the selected USB drive. It cannot be undone.",
+                    text = "This replaces the partition table and every file on the selected USB drive. It cannot be undone." +
+                        if (isos.isEmpty()) {
+                            ""
+                        } else {
+                            " Then your ${isos.size} selected ISO file${if (isos.size == 1) "" else "s"} will be copied into the new Ventoy partition."
+                        },
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                 )
@@ -1602,9 +1781,32 @@ private fun ConfirmVentoyDialog(
                         )
                         ThinDivider(modifier = Modifier.padding(vertical = 10.dp))
                         ConfirmRow(
-                            label = "Next step",
-                            title = "Copy ISO files after reconnecting",
-                            subtitle = "Then choose one from Ventoy's boot menu.",
+                            label = "ISO files",
+                            title = if (isos.isEmpty()) {
+                                "None selected — the Ventoy partition will be empty"
+                            } else {
+                                "${isos.size} ISO file${if (isos.size == 1) "" else "s"} · ${Formatters.bytes(isoTotalBytes)}"
+                            },
+                            subtitle = if (isos.isEmpty()) {
+                                "You can add them later from a PC"
+                            } else {
+                                isos.take(3).joinToString(" · ") { it.name } +
+                                    if (isos.size > 3) " · +${isos.size - 3} more" else ""
+                            },
+                        )
+                        ThinDivider(modifier = Modifier.padding(vertical = 10.dp))
+                        ConfirmRow(
+                            label = if (isos.isEmpty()) "Next step" else "After install",
+                            title = if (isos.isEmpty()) {
+                                "Copy ISO files after reconnecting"
+                            } else {
+                                "Unplug the drive and boot your PC"
+                            },
+                            subtitle = if (isos.isEmpty()) {
+                                "Then choose one from Ventoy's boot menu."
+                            } else {
+                                "Choose any of the copied ISO files from Ventoy's menu."
+                            },
                         )
                     }
                 }

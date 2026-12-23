@@ -21,6 +21,11 @@ data class BootImageFile(
  * Reads boot-image metadata through Android's Storage Access Framework. Only the selected
  * document is read; no broad storage permission is requested.
  */
+data class DocumentInfo(
+    val name: String,
+    val sizeBytes: Long,
+)
+
 class ImageRepository(private val context: Context) {
     private val resolver = context.contentResolver
 
@@ -28,6 +33,12 @@ class ImageRepository(private val context: Context) {
         runCatching {
             resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+    }
+
+    @Throws(IOException::class)
+    fun describeDocument(uri: Uri): DocumentInfo {
+        val (name, size) = queryNameAndSize(uri)
+        return DocumentInfo(name, size)
     }
 
     @Throws(IOException::class)
@@ -130,4 +141,3 @@ class ImageRepository(private val context: Context) {
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 }
-

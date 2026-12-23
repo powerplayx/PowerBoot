@@ -4,6 +4,10 @@ import com.powerboot.app.core.FlashStage
 import com.powerboot.app.core.Formatters
 import com.powerboot.app.core.ImageAnalysis
 import com.powerboot.app.core.ImageKind
+import com.powerboot.app.core.CopiedIsoInfo
+import com.powerboot.app.core.IsoFileSpec
+import com.powerboot.app.core.VentoyCopyFit
+import com.powerboot.app.core.VentoyExFatPlanner
 import com.powerboot.app.core.VentoyFit
 import com.powerboot.app.core.VentoyInstaller
 import com.powerboot.app.core.VentoyPartitionStyle
@@ -27,7 +31,7 @@ enum class FlashMode(val title: String, val tagline: String, val description: St
     VENTOY(
         title = "Ventoy multi-ISO",
         tagline = "ONE DRIVE · MANY ISOS",
-        description = "Install Ventoy once, then add as many ISOs as you like and pick one at boot.",
+        description = "Install Ventoy and copy your selected ISOs straight into its data partition.",
     ),
 }
 
@@ -69,6 +73,12 @@ data class BootImageUi(
     val name: String,
     val sizeBytes: Long,
     val analysis: ImageAnalysis,
+)
+
+data class VentoyIsoUi(
+    val uriString: String,
+    val name: String,
+    val sizeBytes: Long,
 )
 
 sealed interface ChecksumUi {
@@ -134,6 +144,9 @@ sealed interface FlashOperationUi {
         val isCancelling: Boolean,
         val dataPartitionBytes: Long,
         val efiPartitionBytes: Long,
+        val isoName: String? = null,
+        val isoIndex: Int = 0,
+        val isoCount: Int = 0,
     ) : FlashOperationUi
 
     data class SucceededVentoy(
@@ -145,6 +158,7 @@ sealed interface FlashOperationUi {
         val ventoyVersion: String,
         val durationMillis: Long,
         val averageBytesPerSecond: Long,
+        val copiedIsoFiles: List<CopiedIsoInfo> = emptyList(),
     ) : FlashOperationUi
 
     data class FailedVentoy(
@@ -171,6 +185,7 @@ data class PowerBootUiState(
     val clearTailSignatures: Boolean = true,
     val mode: FlashMode = FlashMode.SINGLE_IMAGE,
     val ventoyStyle: VentoyPartitionStyle = VentoyPartitionStyle.MBR,
+    val ventoyIsos: List<VentoyIsoUi> = emptyList(),
     val operation: FlashOperationUi = FlashOperationUi.Idle,
     val logs: List<LogEntry> = emptyList(),
     val message: UiMessage? = null,
@@ -221,6 +236,15 @@ fun ventoyFit(state: PowerBootUiState): VentoyFit? {
     return VentoyInstaller.fit(probe.capacityBytes, probe.blockSize, state.ventoyStyle)
 }
 
+/** The ISO-copy plan for the selected drive and files, or null when there is no valid Ventoy layout. */
+fun ventoyCopyFit(state: PowerBootUiState): VentoyCopyFit? {
+    val layout = (ventoyFit(state) as? VentoyFit.Ready)?.layout ?: return null
+    return VentoyExFatPlanner.plan(
+        layout,
+        state.ventoyIsos.map { IsoFileSpec(it.name, it.sizeBytes) },
+    )
+}
+
 /**
  * The single source of truth for whether the primary action may be enabled and what short hint
  * to show when it is disabled. Kept independent of Android so it can be unit tested.
@@ -231,7 +255,15 @@ fun setupBlocker(state: PowerBootUiState): String? {
     val probe = drive.probe ?: return null
     if (state.mode == FlashMode.VENTOY) {
         return when (val fit = VentoyInstaller.fit(probe.capacityBytes, probe.blockSize, state.ventoyStyle)) {
-            is VentoyFit.Ready -> null
+            is VentoyFit.Ready -> when (
+                val copyFit = VentoyExFatPlanner.plan(
+                    fit.layout,
+                    state.ventoyIsos.map { IsoFileSpec(it.name, it.sizeBytes) },
+                )
+            ) {
+                is VentoyCopyFit.Ready -> null
+                is VentoyCopyFit.NotReady -> copyFit.reason
+            }
             is VentoyFit.NotReady -> fit.reason
         }
     }

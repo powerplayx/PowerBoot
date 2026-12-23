@@ -6,16 +6,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.powerboot.app.PowerBootApp
 import com.powerboot.app.core.FindingSeverity
+import com.powerboot.app.core.CopiedIsoInfo
 import com.powerboot.app.core.FlashStage
 import com.powerboot.app.core.ImageAnalysis
 import com.powerboot.app.core.ImageFinding
@@ -33,6 +41,7 @@ import com.powerboot.app.ui.screens.VentoyProgressScreen
 import com.powerboot.app.ui.screens.VentoyResultScreen
 import com.powerboot.app.ui.theme.PowerBootTheme
 import org.junit.Rule
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
@@ -130,20 +139,36 @@ private val sampleVentoyLayout = VentoyInstaller.computeLayout(
     VentoyPartitionStyle.MBR,
 )
 
+private val sampleIsoFiles = listOf(
+    VentoyIsoUi(
+        uriString = "content://com.android.providers.downloads.documents/document/51",
+        name = "ubuntu-24.04.2-desktop-amd64.iso",
+        sizeBytes = 5_640_000_000L,
+    ),
+    VentoyIsoUi(
+        uriString = "content://com.android.providers.downloads.documents/document/52",
+        name = "Win11_24H2_English_x64.iso",
+        sizeBytes = 5_660_000_000L,
+    ),
+)
+
 private val sampleVentoyRunning = FlashOperationUi.RunningVentoy(
     driveName = sampleDrive.displayName,
     driveCapacityBytes = sampleProbe.capacityBytes,
     partitionStyle = VentoyPartitionStyle.MBR,
-    stage = VentoyStage.EFI_PARTITION,
-    overallFraction = 0.64f,
-    stageDoneBytes = 19_430_000L,
-    stageTotalBytes = VentoyInstaller.EFI_PARTITION_BYTES,
-    speedBytesPerSecond = 1_150_000L,
-    etaSeconds = 10L,
-    elapsedMillis = 18_000L,
+    stage = VentoyStage.COPYING_ISOS,
+    overallFraction = 0.78f,
+    stageDoneBytes = 7_232_000_000L,
+    stageTotalBytes = 11_300_000_000L,
+    speedBytesPerSecond = 18_400_000L,
+    etaSeconds = 221L,
+    elapsedMillis = 393_000L,
     isCancelling = false,
     dataPartitionBytes = sampleVentoyLayout.part1SectorCount * VentoyInstaller.SECTOR_SIZE,
     efiPartitionBytes = sampleVentoyLayout.part2SectorCount * VentoyInstaller.SECTOR_SIZE,
+    isoName = sampleIsoFiles[1].name,
+    isoIndex = 2,
+    isoCount = sampleIsoFiles.size,
 )
 
 private val sampleVentoySucceeded = FlashOperationUi.SucceededVentoy(
@@ -153,12 +178,13 @@ private val sampleVentoySucceeded = FlashOperationUi.SucceededVentoy(
     dataPartitionBytes = sampleVentoyLayout.part1SectorCount * VentoyInstaller.SECTOR_SIZE,
     efiPartitionBytes = sampleVentoyLayout.part2SectorCount * VentoyInstaller.SECTOR_SIZE,
     ventoyVersion = "1.1.19",
-    durationMillis = 5_200L,
-    averageBytesPerSecond = 6_700_000L,
+    durationMillis = 628_000L,
+    averageBytesPerSecond = 18_200_000L,
+    copiedIsoFiles = sampleIsoFiles.map { CopiedIsoInfo(it.name, it.sizeBytes) },
 )
 
 private val sampleLogs = listOf(
-    LogEntry(1, 1_766_500_000_000, LogLevel.INFO, "PowerBoot 1.1.0 ready."),
+    LogEntry(1, 1_766_500_000_000, LogLevel.INFO, "PowerBoot 1.2.0 ready."),
     LogEntry(2, 1_766_500_001_200, LogLevel.INFO, "USB device attached: Ultra USB 3.2."),
     LogEntry(3, 1_766_500_004_000, LogLevel.SUCCESS, "USB access granted for SanDisk Ultra USB 3.2."),
     LogEntry(4, 1_766_500_005_800, LogLevel.SUCCESS, "Drive ready: SanDisk Ultra USB 3.2 — 64.0 GB, 512-byte sectors, removable."),
@@ -292,8 +318,8 @@ class ProgressScreenScreenshotTest {
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w411dp-h1220dp-xhdpi")
-class VentoyScreenScreenshotTest {
+@Config(sdk = [34], qualifiers = "w411dp-h1180dp-xhdpi")
+class VentoyProgressScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -310,6 +336,15 @@ class VentoyScreenScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onRoot().captureRoboImage("ventoy-progress.png")
     }
+
+}
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h1350dp-xhdpi")
+class VentoyResultScreenshotTest {
+    @get:Rule
+    val composeRule = createComposeRule()
 
     @Test
     fun captureVentoySuccess() {
@@ -333,7 +368,7 @@ class VentoyScreenScreenshotTest {
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w411dp-h1500dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w411dp-h1950dp-xhdpi")
 class VentoyCreateScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -345,7 +380,11 @@ class VentoyCreateScreenshotTest {
                 Box(modifier = Modifier.fillMaxSize()) {
                     AmbientBackground(modifier = Modifier.matchParentSize())
                     CreateScreen(
-                        state = readyState().copy(mode = FlashMode.VENTOY, ventoyStyle = VentoyPartitionStyle.MBR),
+                        state = readyState().copy(
+                            mode = FlashMode.VENTOY,
+                            ventoyStyle = VentoyPartitionStyle.MBR,
+                            ventoyIsos = sampleIsoFiles,
+                        ),
                         onPickImage = {},
                         onDriveClick = {},
                         onScan = {},
@@ -359,5 +398,62 @@ class VentoyCreateScreenshotTest {
         }
         composeRule.waitForIdle()
         composeRule.onRoot().captureRoboImage("create-ventoy.png")
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
+class VentoyCreateInteractionTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun ventoySetupExposesIsoActionsAndConfirmationRequiresAcknowledgement() {
+        var addClicks = 0
+        var removedUri: String? = null
+        composeRule.setContent {
+            PowerBootTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AmbientBackground(modifier = Modifier.matchParentSize())
+                    CreateScreen(
+                        state = readyState().copy(
+                            mode = FlashMode.VENTOY,
+                            ventoyIsos = sampleIsoFiles,
+                        ),
+                        onPickImage = {},
+                        onDriveClick = {},
+                        onScan = {},
+                        onComputeChecksum = {},
+                        onVerifyChange = {},
+                        onClearTailChange = {},
+                        onFlashClick = {},
+                        onAddVentoyIsos = { addClicks++ },
+                        onRemoveVentoyIso = { removedUri = it },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val scrollable = composeRule.onNode(hasScrollAction())
+        scrollable.performScrollToNode(hasText("ubuntu-24.04.2-desktop-amd64.iso"))
+        composeRule.onNodeWithText("ubuntu-24.04.2-desktop-amd64.iso").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Remove Win11_24H2_English_x64.iso").performClick()
+        composeRule.runOnIdle { assertEquals(sampleIsoFiles[1].uriString, removedUri) }
+        scrollable.performScrollToNode(hasText("Add more"))
+        composeRule.onNodeWithText("Add more").performClick()
+        composeRule.runOnIdle { assertEquals(1, addClicks) }
+
+        scrollable.performScrollToNode(hasText("Install Ventoy & copy 2 ISOs"))
+        composeRule.onNodeWithText("Install Ventoy & copy 2 ISOs").performClick()
+        composeRule.onNodeWithText("Confirm multi-ISO setup").assertIsDisplayed()
+        composeRule.onNodeWithText("2 ISO files · 10.5 GB").performScrollTo().assertIsDisplayed()
+        val confirmButton = composeRule.onNodeWithText("Erase & install")
+        confirmButton.performScrollTo().assertIsNotEnabled()
+        composeRule
+            .onNodeWithText("I understand that all data on this drive will be permanently erased.")
+            .performScrollTo()
+            .performClick()
+        confirmButton.performScrollTo().assertIsEnabled()
     }
 }
