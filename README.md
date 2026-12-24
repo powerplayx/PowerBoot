@@ -24,7 +24,7 @@ It talks to USB mass-storage drives through Android's USB host APIs using the SC
 | **After Ventoy install** | The selected ISOs are already on the Ventoy partition. Unplug the drive, boot the PC and choose one from Ventoy's boot menu. Android doesn't need to mount the second partition; to add more ISOs later, copy them onto the Ventoy partition from a PC. |
 | **Safety** | USB permission is requested per drive; the primary action requires an explicit confirmation dialog and a checked “I understand…” box; progress screens ask before stopping and keep the screen awake. |
 | **Activity log** | Timestamped in-memory session log with levels, exportable as a `.txt` file through the system save dialog. |
-| **Design** | Jetpack Compose Material 3, custom navy / electric-blue dark theme, custom progress ring, responsive single-column layout, vector adaptive icon. |
+| **Design** | Jetpack Compose Material 3, custom navy / electric-blue dark theme, custom progress ring, responsive single-column layout, and a USB flash-drive vector adaptive icon (plus a matching monochrome icon and in-app brand mark). |
 | **Privacy** | No `INTERNET` permission, no telemetry, no ads, no analytics. Images and ISOs never leave the phone. |
 
 ## Screens
@@ -45,7 +45,7 @@ These images are rendered from the real Jetpack Compose screens by the Robolectr
 
 ![PowerBoot running on a Xiaomi Pad 5](docs/screenshots/mi-pad-5.png)
 
-On 2026-12-24 **PowerBoot 1.2.0** was installed and launched on a **Xiaomi Pad 5 (`21051182G`, Android 13)**. The screenshot above is that build with the Ventoy ISO queue populated through Android's document picker: `ubuntu-26.04.1-desktop-amd64.iso` (6.04 GB) and `Win11_25H2_English_x64_v2.iso` (7.89 GB), both from the tablet's Downloads folder. The Kingston DataTraveler 3.0 (28.9 GB, 512-byte sectors) was detected after retrying a read-only probe, and the preview calculated 28.8 GB exFAT Ventoy data, 32.0 MB VTOYEFI, 2 ISO files / 13.9 GB to copy and 14.9 GB free after copying. **No write was started and the USB drive was not modified**; actual single-image flashing, Ventoy installation with ISO copying and boot-from-USB still need the [device testing checklist](docs/DEVICE_TESTING.md).
+On 2026-12-24 **PowerBoot 1.2.1** was installed and launched on a **Xiaomi Pad 5 (`21051182G`, Android 13)**. The screenshot above is that build showing the new **USB flash-drive brand mark**. Earlier that day, PowerBoot 1.2.0 (the same app functionality without the icon refresh) queued two real ISOs through Android's document picker: `ubuntu-26.04.1-desktop-amd64.iso` (6.04 GB) and `Win11_25H2_English_x64_v2.iso` (7.89 GB), both from the tablet's Downloads folder. The Kingston DataTraveler 3.0 (28.9 GB, 512-byte sectors) was detected after retrying a read-only probe, and the preview calculated 28.8 GB exFAT Ventoy data, 32.0 MB VTOYEFI, 2 ISO files / 13.9 GB to copy and 14.9 GB free after copying. **No write was started and the USB drive was not modified**; actual single-image flashing, Ventoy installation with ISO copying and boot-from-USB still need the [device testing checklist](docs/DEVICE_TESTING.md).
 
 ## Requirements
 
@@ -67,12 +67,12 @@ export ANDROID_HOME=/path/to/android-sdk
 ./gradlew assembleDebug
 ```
 
-On Windows use `gradlew.bat`. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`; copies of the built artifacts are provided at `dist/PowerBoot-1.2.0-debug.apk` and `dist/PowerBoot-1.2.0-release.apk`. The release APK is R8-minified and signed with the debug keystore for local installation; it bundles the official Ventoy boot assets. See [Build size](#build-size) below for current sizes.
+On Windows use `gradlew.bat`. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`; copies of the built artifacts are provided at `dist/PowerBoot-1.2.1-debug.apk` and `dist/PowerBoot-1.2.1-release.apk`. The release APK is R8-minified and signed with the debug keystore for local installation; it bundles the official Ventoy boot assets. See [Build size](#build-size) below for current sizes.
 
 Install on a connected phone:
 
 ```bash
-adb install -r dist/PowerBoot-1.2.0-debug.apk
+adb install -r dist/PowerBoot-1.2.1-debug.apk
 ```
 
 A release build can be produced with `./gradlew assembleRelease`. For local convenience the release build type is signed with the debug keystore; **replace that with a private release keystore before publishing** (see `app/build.gradle.kts`). R8 shrinking is enabled for release.
@@ -204,8 +204,8 @@ app/src/test/java/...             JVM unit tests + Robolectric / Roborazzi UI te
 docs/VENTOY.md                    Ventoy layout, hashes and post-install steps
 docs/DEVICE_TESTING.md            manual QA checklist
 docs/screenshots/                 rendered preview captures + real Mi Pad 5 photo
-dist/PowerBoot-1.2.0-debug.apk    installable debug build
-dist/PowerBoot-1.2.0-release.apk  R8-minified build (debug-key signed for local use)
+dist/PowerBoot-1.2.1-debug.apk    installable debug build
+dist/PowerBoot-1.2.1-release.apk  R8-minified build (debug-key signed for local use)
 THIRD_PARTY_NOTICES.md            Ventoy / Ventoid / XZ attribution
 ```
 
@@ -234,8 +234,8 @@ The 73 tests, `lintDebug`, and debug/release APK builds are run in this environm
 
 | Artifact | Size | Notes |
 |---|---|---|
-| [PowerBoot-1.2.0-release.apk](dist/PowerBoot-1.2.0-release.apk) | 15.0 MB (14.4 MiB) | R8-minified/shrunk; debug-key signed for local installation; includes the Ventoy 1.1.19 assets |
-| [PowerBoot-1.2.0-debug.apk](dist/PowerBoot-1.2.0-debug.apk) | 30.9 MB (29.4 MiB) | Debug signing and full Compose tooling |
+| [PowerBoot-1.2.1-release.apk](dist/PowerBoot-1.2.1-release.apk) | 15.0 MB (14.4 MiB) | R8-minified/shrunk; debug-key signed for local installation; includes the Ventoy 1.1.19 assets |
+| [PowerBoot-1.2.1-debug.apk](dist/PowerBoot-1.2.1-debug.apk) | 30.8 MB (29.3 MiB) | Debug signing and full Compose tooling |
 
 The `.xz` Ventoy assets add roughly 14 MB to both variants; they are decompressed and SHA-256 checked in memory only when Ventoy mode is used.
 
@@ -249,7 +249,7 @@ The exFAT layout builder and install sequence were adapted from **[Ventoid](http
 
 PowerBoot is also **not affiliated with or endorsed by the Rufus project**, and contains no Rufus source code, icons or artwork. “Rufus” is used only to credit and describe the original project.
 
-PowerBoot 1.2.0 — Copyright © 2026 PowerBoot contributors.
+PowerBoot 1.2.1 — Copyright © 2026 PowerBoot contributors.
 
 This program is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License** as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed **WITHOUT ANY WARRANTY**; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text, also bundled in the app under “About → View GPL-3.0 licence & notices”.
 

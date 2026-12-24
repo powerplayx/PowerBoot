@@ -119,7 +119,7 @@ fun AboutScreen() {
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "Version 1.2.0  ·  Android 8.0+",
+                                    text = "Version 1.2.1  ·  Android 8.0+",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                 )
@@ -229,7 +229,7 @@ fun AboutScreen() {
             item(key = "legal") {
                 AboutSection(title = "Legal & licence") {
                     Text(
-                        text = "PowerBoot 1.2.0 · Copyright © 2026 PowerBoot contributors.",
+                        text = "PowerBoot 1.2.1 · Copyright © 2026 PowerBoot contributors.",
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                         color = TextSecondary,
                     )

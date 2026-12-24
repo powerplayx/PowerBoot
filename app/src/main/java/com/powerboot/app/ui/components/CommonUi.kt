@@ -37,10 +37,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -102,16 +102,69 @@ fun PowerLogo(
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius * 0.8f, radius * 0.8f),
             style = Stroke(width = side * 0.035f),
         )
-        val bolt = Path().apply {
-            moveTo(side * 0.58f, side * 0.14f)
-            lineTo(side * 0.25f, side * 0.55f)
-            lineTo(side * 0.46f, side * 0.55f)
-            lineTo(side * 0.40f, side * 0.86f)
-            lineTo(side * 0.76f, side * 0.42f)
-            lineTo(side * 0.55f, side * 0.42f)
-            close()
+        // The brand mark is a tilted USB flash drive: white connector, dark body and a cyan LED.
+        val unit = side / 108f
+        fun at(x: Float, y: Float) = Offset(x * unit, y * unit)
+        fun span(width: Float, height: Float) =
+            androidx.compose.ui.geometry.Size(width * unit, height * unit)
+        fun corner(radius: Float) =
+            androidx.compose.ui.geometry.CornerRadius(radius * unit, radius * unit)
+        rotate(degrees = -30f, pivot = Offset(side / 2f, side / 2f)) {
+            drawRoundRect(
+                color = Color(0xFFF0F8FF),
+                topLeft = at(46f, 21f),
+                size = span(16f, 16f),
+                cornerRadius = corner(2.5f),
+            )
+            drawRoundRect(
+                color = Color(0xFF164A8A),
+                topLeft = at(49f, 25.5f),
+                size = span(4f, 5.5f),
+                cornerRadius = corner(1.5f),
+            )
+            drawRoundRect(
+                color = Color(0xFF164A8A),
+                topLeft = at(56f, 25.5f),
+                size = span(4f, 5.5f),
+                cornerRadius = corner(1.5f),
+            )
+            drawRoundRect(
+                color = Color(0xFFB8DBFF),
+                topLeft = at(42f, 34f),
+                size = span(24f, 8f),
+                cornerRadius = corner(2f),
+            )
+            drawRoundRect(
+                color = Color(0xFF04203E),
+                topLeft = at(38f, 40f),
+                size = span(32f, 48f),
+                cornerRadius = corner(8f),
+            )
+            drawRoundRect(
+                color = Color(0xFF1C6AD1),
+                topLeft = at(40f, 41.5f),
+                size = span(28f, 6.5f),
+                cornerRadius = corner(3.5f),
+            )
+            drawRoundRect(
+                color = Color(0xFF62D3FF),
+                topLeft = at(46f, 61f),
+                size = span(16f, 7f),
+                cornerRadius = corner(3.5f),
+            )
+            drawRoundRect(
+                color = Color(0xFFE9FBFF),
+                topLeft = at(50f, 63.5f),
+                size = span(8f, 2f),
+                cornerRadius = corner(1f),
+            )
+            drawRoundRect(
+                color = Color(0xFF0A3564),
+                topLeft = at(46f, 78f),
+                size = span(16f, 2.8f),
+                cornerRadius = corner(1.4f),
+            )
         }
-        drawPath(bolt, color = Color(0xFF031426))
     }
 }
 

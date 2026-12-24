@@ -1,4 +1,4 @@
-package com.powerboot.app.ui
+﻿package com.powerboot.app.ui
 
 import android.app.Application
 import android.content.pm.PackageManager
@@ -184,7 +184,7 @@ private val sampleVentoySucceeded = FlashOperationUi.SucceededVentoy(
 )
 
 private val sampleLogs = listOf(
-    LogEntry(1, 1_766_500_000_000, LogLevel.INFO, "PowerBoot 1.2.0 ready."),
+    LogEntry(1, 1_766_500_000_000, LogLevel.INFO, "PowerBoot 1.2.1 ready."),
     LogEntry(2, 1_766_500_001_200, LogLevel.INFO, "USB device attached: Ultra USB 3.2."),
     LogEntry(3, 1_766_500_004_000, LogLevel.SUCCESS, "USB access granted for SanDisk Ultra USB 3.2."),
     LogEntry(4, 1_766_500_005_800, LogLevel.SUCCESS, "Drive ready: SanDisk Ultra USB 3.2 — 64.0 GB, 512-byte sectors, removable."),

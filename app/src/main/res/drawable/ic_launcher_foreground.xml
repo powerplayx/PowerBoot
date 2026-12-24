@@ -4,7 +4,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- A USB plug silhouette with a lightning cutout: pure vector, no raster assets. -->
+    <!-- A USB flash drive tilted inside a glowing navy badge: pure vector, no raster assets. -->
     <path
         android:fillColor="#143763"
         android:pathData="M54,21 A33,33 0,1 1,54,87 A33,33 0,1 1,54,21 Z" />
@@ -13,11 +13,34 @@
         android:pathData="M54,21 A33,33 0,1 1,54,87 A33,33 0,1 1,54,21 Z"
         android:strokeColor="#3B9EFF"
         android:strokeWidth="2.5" />
-    <path
-        android:fillColor="#DCEBFF"
-        android:pathData="M58,29 L37,59 L51,59 L47,79 L72,48 L57,48 Z" />
-    <path
-        android:fillColor="#48C9FF"
-        android:pathData="M42,85 L66,85 L66,90 L42,90 Z" />
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-30">
+        <!-- Metal USB-A connector with two contact slots. -->
+        <path
+            android:fillColor="#E7F2FF"
+            android:pathData="M46,21 H62 V36 H46 Z" />
+        <path
+            android:fillColor="#0B1930"
+            android:pathData="M49,25 H53 V31 H49 Z M56,25 H60 V31 H56 Z" />
+        <!-- Neck band. -->
+        <path
+            android:fillColor="#9BD3FF"
+            android:pathData="M42,34 H66 V41 H42 Z" />
+        <!-- Rounded flash-drive body. -->
+        <path
+            android:fillColor="#2F8CFF"
+            android:pathData="M44,40 H64 A6,6 0,0 1,70,46 V82 A6,6 0,0 1,64,88 H44 A6,6 0,0 1,38,82 V46 A6,6 0,0 1,44,40 Z" />
+        <path
+            android:fillColor="#62BCFF"
+            android:pathData="M44,40 H64 A6,6 0,0 1,70,46 V52 H38 V46 A6,6 0,0 1,44,40 Z" />
+        <!-- Status LED pill. -->
+        <path
+            android:fillColor="#0B1930"
+            android:pathData="M50,59 H58 A4,4 0,0 1,62,63 V69 A4,4 0,0 1,58,73 H50 A4,4 0,0 1,46,69 V63 A4,4 0,0 1,50,59 Z" />
+        <path
+            android:fillColor="#62D3FF"
+            android:pathData="M50,64 H58 V68 H50 Z" />
+    </group>
 </vector>
-
