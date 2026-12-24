@@ -13,6 +13,15 @@ PowerBoot is licensed under the GNU General Public License v3.0 (see [LICENSE](L
 
 The boot and VTOYEFI images contain additional upstream components (including GRUB, shim and Ventoy's runtime tools) under their respective compatible licences. Their attribution and licence information is maintained by the Ventoy project. The upstream README is bundled at `app/src/main/assets/ventoy/README.upstream.txt`; the full GPL-3.0 text is in [LICENSE](LICENSE) and `app/src/main/assets/LICENSE.txt`.
 
+## iPXE 2.0.0
+
+- **Project:** [ipxe/ipxe](https://github.com/ipxe/ipxe) — <https://ipxe.org>
+- **Licence:** GNU General Public License v2 (or any later version)
+- **Bundled files:** the UEFI `ipxe.efi` binaries and Secure Boot shims under `app/src/main/assets/ipxe/` (`x86_64`, `x86_64-sb`, `arm64`, `arm64-sb`)
+- **Source release:** `ipxeboot.tar.gz` from the official v2.0.0 release, SHA-256 `01a526d4cc791fc30362259c609d6c506cc64a7bdff51b9a5eb788354e17eee1`
+- **Changes:** none. The files are copied unmodified from the upstream archive. PowerBoot serves them over the local network only when the user starts the experimental Network boot mode; see `app/src/main/assets/ipxe/README.txt` for file hashes.
+- **Affiliation:** PowerBoot is independent and is not affiliated with or endorsed by the iPXE project.
+
 ## Ventoid
 
 - **Project:** [GPLaider/Ventoid](https://github.com/GPLaider/Ventoid)
@@ -29,4 +38,3 @@ The boot and VTOYEFI images contain additional upstream components (including GR
 ## AndroidX, Jetpack Compose, Kotlin and Kotlin Coroutines
 
 Used under their respective open-source licences. Their notices are included by the Gradle dependency metadata.
-

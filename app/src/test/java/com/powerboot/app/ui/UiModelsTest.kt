@@ -7,6 +7,8 @@ import com.powerboot.app.core.ImageKind
 import com.powerboot.app.core.FindingSeverity
 import com.powerboot.app.core.VentoyPartitionStyle
 import com.powerboot.app.core.VentoyCopyFit
+import com.powerboot.app.data.PhoneUsbCapabilities
+import com.powerboot.app.data.PhoneUsbSupport
 import com.powerboot.app.data.DriveProbe
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -247,5 +249,56 @@ class UiModelsTest {
         )
         assertTrue(setupBlocker(emptyIso)!!.contains("empty"))
         assertFalse(emptyIso.canStartFlash)
+    }
+
+    @Test
+    fun directFromPhoneModesValidateFileAndPrerequisitesWithoutAUsbDrive() {
+        val file = DirectBootFileUi("content://docs/ubuntu.iso", "ubuntu.iso", 1_000_000L)
+        val capabilities = PhoneUsbCapabilities(
+            gadgetPath = "/config/usb_gadget/g1",
+            configPath = "/config/usb_gadget/g1/configs/c.1",
+            udc = "a600000.dwc3",
+            hasMassStorage = true,
+            hasFunctionFs = true,
+        )
+        val base = PowerBootUiState(mode = FlashMode.PHONE_USB, directBootFile = file)
+        assertTrue(setupBlocker(base)!!.contains("Check root"))
+        assertFalse(base.canStartFlash)
+
+        val ready = base.copy(phoneUsbCheck = PhoneUsbCheckUi.Done(PhoneUsbSupport.Supported(capabilities)))
+        assertNull(setupBlocker(ready))
+        assertTrue(ready.canStartFlash)
+
+        val unsupported = base.copy(
+            phoneUsbCheck = PhoneUsbCheckUi.Done(PhoneUsbSupport.Unsupported("Root access isn't available on this phone")),
+        )
+        assertEquals("Root access isn't available on this phone", setupBlocker(unsupported))
+        assertFalse(unsupported.canStartFlash)
+
+        assertTrue(setupBlocker(ready.copy(directBootFile = null))!!.contains("Choose an ISO or IMG"))
+        assertTrue(
+            setupBlocker(ready.copy(directBootFile = DirectBootFileUi("content://docs/a.zip", "a.zip", 100L)))!!
+                .contains(".iso or .img"),
+        )
+        assertTrue(setupBlocker(ready.copy(isLoadingDirectBootFile = true))!!.contains("Reading"))
+        assertTrue(setupBlocker(ready.copy(isStartingDirectBoot = true))!!.contains("Starting"))
+
+        val network = PowerBootUiState(
+            mode = FlashMode.NETWORK_BOOT,
+            directBootFile = file,
+            networkAddresses = listOf("192.168.1.50"),
+        )
+        assertNull(setupBlocker(network))
+        assertTrue(network.canStartFlash)
+        assertTrue(setupBlocker(network.copy(networkAddresses = emptyList()))!!.contains("Wi-Fi"))
+        assertFalse(network.copy(networkAddresses = emptyList()).canStartFlash)
+
+        // Active direct-boot operations are busy and keep the screen awake until stopped.
+        val activePhone = ready.copy(operation = FlashOperationUi.ActivePhoneUsb("ubuntu.iso", 1_000_000L, true, "/config/usb_gadget/g1", "a600000.dwc3"))
+        val activeNetwork = network.copy(operation = FlashOperationUi.ActiveNetworkBoot("ubuntu.iso", 1_000_000L, listOf("192.168.1.50"), 8080))
+        assertTrue(activePhone.isRunning)
+        assertTrue(activeNetwork.isRunning)
+        assertFalse(activePhone.canStartFlash)
+        assertFalse(activeNetwork.canStartFlash)
     }
 }

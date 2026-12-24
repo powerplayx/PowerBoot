@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Usb
@@ -105,6 +106,7 @@ import com.powerboot.app.ui.components.ThinDivider
 import com.powerboot.app.ui.setupBlocker
 import com.powerboot.app.ui.ventoyFit
 import com.powerboot.app.ui.ventoyCopyFit
+import com.powerboot.app.ui.isDirectFromPhone
 import com.powerboot.app.ui.theme.BrightCyan
 import com.powerboot.app.ui.theme.DangerDeep
 import com.powerboot.app.ui.theme.DangerRed
@@ -140,6 +142,11 @@ fun CreateScreen(
     onVentoyStyleChange: (VentoyPartitionStyle) -> Unit = {},
     onAddVentoyIsos: () -> Unit = {},
     onRemoveVentoyIso: (String) -> Unit = {},
+    onPickDirectBootFile: () -> Unit = {},
+    onClearDirectBootFile: () -> Unit = {},
+    onCheckPhoneUsbSupport: () -> Unit = {},
+    onRefreshNetwork: () -> Unit = {},
+    onStartDirectBoot: () -> Unit = {},
 ) {
     var confirmVisible by remember { mutableStateOf(false) }
     var confirmVentoyVisible by remember { mutableStateOf(false) }
@@ -170,48 +177,72 @@ fun CreateScreen(
                     onModeChange = onModeChange,
                 )
             }
-            item(key = "drive") {
-                DriveSection(
-                    state = state,
-                    onDriveClick = onDriveClick,
-                    onScan = onScan,
-                )
-            }
-            if (state.mode == FlashMode.SINGLE_IMAGE) {
-                item(key = "image") {
-                    ImageSection(
-                        state = state,
-                        onPickImage = onPickImage,
-                        onComputeChecksum = onComputeChecksum,
-                    )
-                }
-                item(key = "options") {
-                    OptionsSection(
-                        verifyAfterWrite = state.verifyAfterWrite,
-                        clearTailSignatures = state.clearTailSignatures,
-                        onVerifyChange = onVerifyChange,
-                        onClearTailChange = onClearTailChange,
-                    )
-                }
-                item(key = "action") {
-                    FlashActionSection(
-                        state = state,
-                        onFlashClick = {
-                            if (state.canStartFlash) confirmVisible = true else onFlashClick()
-                        },
-                    )
+            if (state.mode.isDirectFromPhone) {
+                if (state.mode == FlashMode.PHONE_USB) {
+                    item(key = "phone_usb_setup") {
+                        PhoneUsbSetupSection(
+                            state = state,
+                            onPickFile = onPickDirectBootFile,
+                            onClearFile = onClearDirectBootFile,
+                            onCheckSupport = onCheckPhoneUsbSupport,
+                            onStart = onStartDirectBoot,
+                        )
+                    }
+                } else {
+                    item(key = "network_boot_setup") {
+                        NetworkBootSetupSection(
+                            state = state,
+                            onPickFile = onPickDirectBootFile,
+                            onClearFile = onClearDirectBootFile,
+                            onRefreshNetwork = onRefreshNetwork,
+                            onStart = onStartDirectBoot,
+                        )
+                    }
                 }
             } else {
-                item(key = "ventoy_setup") {
-                    VentoySetupSection(
+                item(key = "drive") {
+                    DriveSection(
                         state = state,
-                        onStyleChange = onVentoyStyleChange,
-                        onAddIsos = onAddVentoyIsos,
-                        onRemoveIso = onRemoveVentoyIso,
-                        onInstallClick = {
-                            if (state.canStartFlash) confirmVentoyVisible = true else onFlashClick()
-                        },
+                        onDriveClick = onDriveClick,
+                        onScan = onScan,
                     )
+                }
+                if (state.mode == FlashMode.SINGLE_IMAGE) {
+                    item(key = "image") {
+                        ImageSection(
+                            state = state,
+                            onPickImage = onPickImage,
+                            onComputeChecksum = onComputeChecksum,
+                        )
+                    }
+                    item(key = "options") {
+                        OptionsSection(
+                            verifyAfterWrite = state.verifyAfterWrite,
+                            clearTailSignatures = state.clearTailSignatures,
+                            onVerifyChange = onVerifyChange,
+                            onClearTailChange = onClearTailChange,
+                        )
+                    }
+                    item(key = "action") {
+                        FlashActionSection(
+                            state = state,
+                            onFlashClick = {
+                                if (state.canStartFlash) confirmVisible = true else onFlashClick()
+                            },
+                        )
+                    }
+                } else {
+                    item(key = "ventoy_setup") {
+                        VentoySetupSection(
+                            state = state,
+                            onStyleChange = onVentoyStyleChange,
+                            onAddIsos = onAddVentoyIsos,
+                            onRemoveIso = onRemoveVentoyIso,
+                            onInstallClick = {
+                                if (state.canStartFlash) confirmVentoyVisible = true else onFlashClick()
+                            },
+                        )
+                    }
                 }
             }
             item(key = "footer") {
@@ -275,7 +306,7 @@ private fun HeroIntro() {
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Write one ISO or IMG straight to a USB drive, or set up a Ventoy multi-ISO drive. All from your phone over USB OTG — no PC, no root.",
+            text = "Write an ISO or IMG to a USB drive, set up a Ventoy multi-ISO drive, or try booting a PC straight from the phone. Phone USB drive needs root; Network boot needs an iPXE-capable UEFI PC.",
             style = MaterialTheme.typography.bodyLarge,
             color = TextSecondary,
         )
@@ -313,39 +344,40 @@ private fun ModeSection(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "One image, or many?",
+            text = "One image, many ISOs, or your phone?",
             style = MaterialTheme.typography.headlineMedium,
             color = TextPrimary,
         )
         Spacer(Modifier.height(5.dp))
         Text(
-            text = "Single image writes one boot image directly. Ventoy prepares a reusable drive that boots from a menu of ISO files.",
+            text = "Choose a USB-drive method, or try the experimental direct-from-phone modes. Phone USB drive needs root; Network boot works without root on supported UEFI PCs.",
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary,
         )
         Spacer(Modifier.height(13.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            ModeCard(
-                mode = FlashMode.SINGLE_IMAGE,
-                selected = mode == FlashMode.SINGLE_IMAGE,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                onClick = { onModeChange(FlashMode.SINGLE_IMAGE) },
-            )
-            ModeCard(
-                mode = FlashMode.VENTOY,
-                selected = mode == FlashMode.VENTOY,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                onClick = { onModeChange(FlashMode.VENTOY) },
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(
+                listOf(FlashMode.SINGLE_IMAGE, FlashMode.VENTOY),
+                listOf(FlashMode.PHONE_USB, FlashMode.NETWORK_BOOT),
+            ).forEach { rowModes ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    rowModes.forEach { candidate ->
+                        ModeCard(
+                            mode = candidate,
+                            selected = candidate == mode,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            onClick = { onModeChange(candidate) },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -357,7 +389,12 @@ private fun ModeCard(
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
-    val accent = if (mode == FlashMode.VENTOY) BrightCyan else ElectricBlue
+    val accent = when (mode) {
+        FlashMode.SINGLE_IMAGE -> ElectricBlue
+        FlashMode.VENTOY -> BrightCyan
+        FlashMode.PHONE_USB -> WarningAmber
+        FlashMode.NETWORK_BOOT -> SuccessGreen
+    }
     val shape = RoundedCornerShape(22.dp)
     Surface(
         modifier = modifier.selectable(
@@ -376,7 +413,12 @@ private fun ModeCard(
         Column(modifier = Modifier.padding(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(
-                    icon = if (mode == FlashMode.VENTOY) Icons.Rounded.Storage else Icons.Rounded.Bolt,
+                    icon = when (mode) {
+                        FlashMode.SINGLE_IMAGE -> Icons.Rounded.Bolt
+                        FlashMode.VENTOY -> Icons.Rounded.Storage
+                        FlashMode.PHONE_USB -> Icons.Rounded.Usb
+                        FlashMode.NETWORK_BOOT -> Icons.Rounded.Share
+                    },
                     tint = accent,
                     background = accent.copy(alpha = 0.12f),
                     size = 36.dp,

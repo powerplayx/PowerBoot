@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Verified
@@ -119,7 +120,7 @@ fun AboutScreen() {
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "Version 1.2.1  ·  Android 8.0+",
+                                    text = "Version 1.3.0  ·  Android 8.0+",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                 )
@@ -129,7 +130,7 @@ fun AboutScreen() {
                         }
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "One boot image or a reusable Ventoy multi-ISO drive — with your chosen ISOs copied straight in. Built from Android over OTG. No root, no ads, no telemetry and no internet permission.",
+                            text = "Four ways to boot: one raw image, a Ventoy multi-ISO drive, or experimental direct-from-phone USB and network modes. No ads, no telemetry and no outbound internet. The INTERNET permission is used only for the local network boot server you start.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = IceBlue,
                         )
@@ -162,9 +163,21 @@ fun AboutScreen() {
                     )
                     ThinDivider(modifier = Modifier.padding(vertical = 11.dp))
                     FeatureRow(
+                        icon = Icons.Rounded.Usb,
+                        title = "Phone USB drive — root only, experimental",
+                        description = "On a rooted phone whose kernel supports USB gadget mass storage, exposes one ISO as a read-only USB CD-ROM or one IMG as a read-only USB disk. A stock phone can't use this mode.",
+                    )
+                    ThinDivider(modifier = Modifier.padding(vertical = 11.dp))
+                    FeatureRow(
+                        icon = Icons.Rounded.Share,
+                        title = "Network boot — experimental",
+                        description = "Serves one ISO or IMG plus iPXE 2.0.0 over the local Wi-Fi/hotspot to a UEFI PC with HTTP Boot. No root or USB cable; limited to supported firmware and bootable images.",
+                    )
+                    ThinDivider(modifier = Modifier.padding(vertical = 11.dp))
+                    FeatureRow(
                         icon = Icons.Rounded.Verified,
                         title = "Verify the result",
-                        description = "Reads every byte back with READ(10/16), compares it with the source and computes SHA-256.",
+                        description = "Single-image mode reads every byte back with READ(10/16), compares it with the source and computes SHA-256. Ventoy and direct-boot modes verify samples.",
                     )
                     ThinDivider(modifier = Modifier.padding(vertical = 11.dp))
                     FeatureRow(
@@ -184,13 +197,15 @@ fun AboutScreen() {
                             LimitRow("No general ISO bootloader installation — beyond Ventoy 1.1.19; single-image mode still doesn't extract ISOs or build Windows installers")
                             LimitRow("No compressed images (.zip, .gz, .xz) or DMG/VHD conversion")
                             LimitRow("Ventoy mode is a fresh install only — no in-place update or repair. To add more ISOs later, copy them from a PC into the Ventoy partition")
+                            LimitRow("Phone USB drive needs root and kernel USB gadget mass storage — not usable on stock/unrooted phones; experimental and not verified on every ROM")
+                            LimitRow("Network boot is experimental UEFI HTTP Boot/iPXE only — no legacy BIOS PXE; optical-only ISOs and many Windows ISOs may fail, and Secure Boot may refuse the image")
                             LimitRow("No UAS-only drives, USB hubs or docks, or optical drives")
                             LimitRow("No flashing while the phone is asleep or the app is swiped away")
                         }
                     }
                     Spacer(Modifier.height(10.dp))
                     NoticeBox(
-                        text = "Android doesn't expose desktop-style disk-management APIs. PowerBoot writes raw sectors directly: either one image, or Ventoy's boot chain plus the exFAT structures it needs — without root.",
+                        text = "Android doesn't expose desktop-style disk-management APIs. PowerBoot writes raw sectors directly for its USB-drive modes. Presenting the phone as USB storage needs root and kernel gadget support; network boot instead relies on a UEFI PC's HTTP Boot/iPXE support and is experimental.",
                         tone = NoticeTone.INFO,
                         title = "Why these limits?",
                     )
@@ -229,7 +244,7 @@ fun AboutScreen() {
             item(key = "legal") {
                 AboutSection(title = "Legal & licence") {
                     Text(
-                        text = "PowerBoot 1.2.1 · Copyright © 2026 PowerBoot contributors.",
+                        text = "PowerBoot 1.3.0 · Copyright © 2026 PowerBoot contributors.",
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                         color = TextSecondary,
                     )
@@ -353,6 +368,9 @@ private fun LicenseDialog(onDismiss: () -> Unit) {
           THIRD_PARTY_NOTICES.md in the source repository for details.
         • XZ for Java (org.tukaani:xz 1.10) is used to decompress the bundled Ventoy images.
           It is released into the public domain.
+        • iPXE 2.0.0 UEFI boot binaries and Secure Boot shims are bundled unmodified for the
+          experimental Network boot mode, licensed GPL-2.0-or-later (https://ipxe.org).
+          PowerBoot is not affiliated with or endorsed by the iPXE project.
         • Rufus is a separate project by Pete Batard and contributors, licensed GPL-3.0.
           PowerBoot is not affiliated with or endorsed by that project and includes no Rufus
           source code, icons or artwork.

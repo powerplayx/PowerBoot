@@ -13,6 +13,7 @@ import com.powerboot.app.core.VentoyInstaller
 import com.powerboot.app.core.VentoyPartitionStyle
 import com.powerboot.app.core.VentoyStage
 import com.powerboot.app.data.DriveProbe
+import com.powerboot.app.data.PhoneUsbSupport
 
 enum class AppTab(val label: String) {
     CREATE("Create"),
@@ -33,7 +34,20 @@ enum class FlashMode(val title: String, val tagline: String, val description: St
         tagline = "ONE DRIVE · MANY ISOS",
         description = "Install Ventoy and copy your selected ISOs straight into its data partition.",
     ),
+    PHONE_USB(
+        title = "Phone USB drive",
+        tagline = "ROOT · VIRTUAL MEDIA",
+        description = "Expose one ISO or IMG from this phone as a virtual USB CD-ROM or disk for the PC. Root required.",
+    ),
+    NETWORK_BOOT(
+        title = "Network boot",
+        tagline = "WI-FI · IPXE · EXPERIMENTAL",
+        description = "Serve an ISO or IMG over Wi-Fi to an iPXE-capable UEFI PC. No USB drive.",
+    ),
 }
+
+val FlashMode.isDirectFromPhone: Boolean
+    get() = this == FlashMode.PHONE_USB || this == FlashMode.NETWORK_BOOT
 
 data class LogEntry(
     val id: Long,
@@ -80,6 +94,21 @@ data class VentoyIsoUi(
     val name: String,
     val sizeBytes: Long,
 )
+
+data class DirectBootFileUi(
+    val uriString: String,
+    val name: String,
+    val sizeBytes: Long,
+) {
+    val isIso: Boolean get() = name.endsWith(".iso", ignoreCase = true)
+    val isImg: Boolean get() = name.endsWith(".img", ignoreCase = true)
+}
+
+sealed interface PhoneUsbCheckUi {
+    data object Unknown : PhoneUsbCheckUi
+    data object Checking : PhoneUsbCheckUi
+    data class Done(val support: PhoneUsbSupport) : PhoneUsbCheckUi
+}
 
 sealed interface ChecksumUi {
     data object None : ChecksumUi
@@ -169,6 +198,21 @@ sealed interface FlashOperationUi {
         val cancelledByUser: Boolean,
         val technicalDetail: String? = null,
     ) : FlashOperationUi
+
+    data class ActivePhoneUsb(
+        val fileName: String,
+        val fileSizeBytes: Long,
+        val cdrom: Boolean,
+        val gadgetPath: String,
+        val udc: String,
+    ) : FlashOperationUi
+
+    data class ActiveNetworkBoot(
+        val fileName: String,
+        val fileSizeBytes: Long,
+        val addresses: List<String>,
+        val port: Int,
+    ) : FlashOperationUi
 }
 
 data class PowerBootUiState(
@@ -186,6 +230,11 @@ data class PowerBootUiState(
     val mode: FlashMode = FlashMode.SINGLE_IMAGE,
     val ventoyStyle: VentoyPartitionStyle = VentoyPartitionStyle.MBR,
     val ventoyIsos: List<VentoyIsoUi> = emptyList(),
+    val directBootFile: DirectBootFileUi? = null,
+    val isLoadingDirectBootFile: Boolean = false,
+    val isStartingDirectBoot: Boolean = false,
+    val phoneUsbCheck: PhoneUsbCheckUi = PhoneUsbCheckUi.Unknown,
+    val networkAddresses: List<String> = emptyList(),
     val operation: FlashOperationUi = FlashOperationUi.Idle,
     val logs: List<LogEntry> = emptyList(),
     val message: UiMessage? = null,
@@ -197,7 +246,10 @@ data class PowerBootUiState(
         get() = operation is FlashOperationUi.Idle
 
     val isRunning: Boolean
-        get() = operation is FlashOperationUi.Running || operation is FlashOperationUi.RunningVentoy
+        get() = operation is FlashOperationUi.Running ||
+            operation is FlashOperationUi.RunningVentoy ||
+            operation is FlashOperationUi.ActivePhoneUsb ||
+            operation is FlashOperationUi.ActiveNetworkBoot
 }
 
 /**
@@ -246,10 +298,34 @@ fun ventoyCopyFit(state: PowerBootUiState): VentoyCopyFit? {
 }
 
 /**
+ * The validation for the two direct-from-phone modes. These modes do not need a USB drive;
+ * Phone USB needs root + USB gadget mass storage, Network boot needs a reachable phone address.
+ */
+fun directBootBlocker(state: PowerBootUiState): String? {
+    if (state.mode == FlashMode.PHONE_USB) {
+        when (val check = state.phoneUsbCheck) {
+            PhoneUsbCheckUi.Unknown -> return "Check root access and USB gadget support first."
+            PhoneUsbCheckUi.Checking -> return "Checking root and USB gadget support…"
+            is PhoneUsbCheckUi.Done -> if (check.support is PhoneUsbSupport.Unsupported) return check.support.reason
+        }
+    }
+    if (state.mode == FlashMode.NETWORK_BOOT && state.networkAddresses.isEmpty()) {
+        return "Connect the phone to Wi-Fi or turn on a Wi-Fi hotspot first."
+    }
+    if (state.isLoadingDirectBootFile) return "Reading the selected file…"
+    if (state.isStartingDirectBoot) return "Starting…"
+    val file = state.directBootFile ?: return "Choose an ISO or IMG file."
+    if (file.sizeBytes <= 0L) return "The selected file is empty."
+    if (!file.isIso && !file.isImg) return "Choose an .iso or .img file."
+    return null
+}
+
+/**
  * The single source of truth for whether the primary action may be enabled and what short hint
  * to show when it is disabled. Kept independent of Android so it can be unit tested.
  */
 fun setupBlocker(state: PowerBootUiState): String? {
+    if (state.mode.isDirectFromPhone) return directBootBlocker(state)
     driveBlocker(state)?.let { return it }
     val drive = state.selectedDrive ?: return null
     val probe = drive.probe ?: return null

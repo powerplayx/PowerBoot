@@ -1,4 +1,4 @@
-﻿package com.powerboot.app.ui
+package com.powerboot.app.ui
 
 import android.app.Application
 import android.content.pm.PackageManager
@@ -32,6 +32,8 @@ import com.powerboot.app.core.VentoyInstaller
 import com.powerboot.app.core.VentoyPartitionStyle
 import com.powerboot.app.core.VentoyStage
 import com.powerboot.app.data.DriveProbe
+import com.powerboot.app.data.PhoneUsbCapabilities
+import com.powerboot.app.data.PhoneUsbSupport
 import com.powerboot.app.ui.components.AmbientBackground
 import com.powerboot.app.ui.screens.AboutScreen
 import com.powerboot.app.ui.screens.CreateScreen
@@ -39,6 +41,8 @@ import com.powerboot.app.ui.screens.FlashProgressScreen
 import com.powerboot.app.ui.screens.FlashResultScreen
 import com.powerboot.app.ui.screens.VentoyProgressScreen
 import com.powerboot.app.ui.screens.VentoyResultScreen
+import com.powerboot.app.ui.screens.PhoneUsbActiveScreen
+import com.powerboot.app.ui.screens.NetworkBootActiveScreen
 import com.powerboot.app.ui.theme.PowerBootTheme
 import org.junit.Rule
 import org.junit.Assert.assertEquals
@@ -183,8 +187,41 @@ private val sampleVentoySucceeded = FlashOperationUi.SucceededVentoy(
     copiedIsoFiles = sampleIsoFiles.map { CopiedIsoInfo(it.name, it.sizeBytes) },
 )
 
+private val sampleDirectBootFile = DirectBootFileUi(
+    uriString = "content://com.android.providers.downloads.documents/document/51",
+    name = sampleImage.name,
+    sizeBytes = sampleImage.sizeBytes,
+)
+
+private val samplePhoneUsbCheck = PhoneUsbCheckUi.Done(
+    PhoneUsbSupport.Supported(
+        PhoneUsbCapabilities(
+            gadgetPath = "/config/usb_gadget/g1",
+            configPath = "/config/usb_gadget/g1/configs/c.1",
+            udc = "a600000.dwc3",
+            hasMassStorage = true,
+            hasFunctionFs = true,
+        ),
+    ),
+)
+
+private val sampleActivePhoneUsb = FlashOperationUi.ActivePhoneUsb(
+    fileName = sampleDirectBootFile.name,
+    fileSizeBytes = sampleDirectBootFile.sizeBytes,
+    cdrom = true,
+    gadgetPath = "/config/usb_gadget/g1",
+    udc = "a600000.dwc3",
+)
+
+private val sampleActiveNetworkBoot = FlashOperationUi.ActiveNetworkBoot(
+    fileName = sampleDirectBootFile.name,
+    fileSizeBytes = sampleDirectBootFile.sizeBytes,
+    addresses = listOf("192.168.1.114"),
+    port = 8080,
+)
+
 private val sampleLogs = listOf(
-    LogEntry(1, 1_766_500_000_000, LogLevel.INFO, "PowerBoot 1.2.1 ready."),
+    LogEntry(1, 1_766_500_000_000, LogLevel.INFO, "PowerBoot 1.3.0 ready."),
     LogEntry(2, 1_766_500_001_200, LogLevel.INFO, "USB device attached: Ultra USB 3.2."),
     LogEntry(3, 1_766_500_004_000, LogLevel.SUCCESS, "USB access granted for SanDisk Ultra USB 3.2."),
     LogEntry(4, 1_766_500_005_800, LogLevel.SUCCESS, "Drive ready: SanDisk Ultra USB 3.2 — 64.0 GB, 512-byte sectors, removable."),
@@ -245,6 +282,8 @@ class PowerBootScreenshotTest {
         }
         composeRule.waitUntil(timeoutMillis = 10_000) { !viewModel.state.value.isRefreshingDrives }
         composeRule.waitForIdle()
+        val homeScroll = composeRule.onNode(hasScrollAction())
+        homeScroll.performScrollToNode(hasText("No drive detected"))
         composeRule.onNodeWithText("No drive detected").assertIsDisplayed()
 
         composeRule.onNodeWithTag("tab_activity").performClick()
@@ -257,14 +296,17 @@ class PowerBootScreenshotTest {
 
         composeRule.onNodeWithTag("tab_create").performClick()
         composeRule.waitForIdle()
+        homeScroll.performScrollToNode(hasText("No drive detected"))
         composeRule.onNodeWithText("No drive detected").assertIsDisplayed()
+        homeScroll.performScrollToNode(hasText("Make a drive", substring = true))
+        composeRule.waitForIdle()
         composeRule.onRoot().captureRoboImage("home-empty.png")
     }
 }
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w411dp-h1850dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w411dp-h2050dp-xhdpi")
 class CreateScreenScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -368,7 +410,7 @@ class VentoyResultScreenshotTest {
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w411dp-h1950dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w411dp-h2150dp-xhdpi")
 class VentoyCreateScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -455,5 +497,122 @@ class VentoyCreateInteractionTest {
             .performScrollTo()
             .performClick()
         confirmButton.performScrollTo().assertIsEnabled()
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h1650dp-xhdpi")
+class PhoneUsbCreateScreenshotTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun capturePhoneUsbSetup() {
+        composeRule.setContent {
+            PowerBootTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AmbientBackground(modifier = Modifier.matchParentSize())
+                    CreateScreen(
+                        state = readyState().copy(
+                            mode = FlashMode.PHONE_USB,
+                            directBootFile = sampleDirectBootFile,
+                            phoneUsbCheck = samplePhoneUsbCheck,
+                            networkAddresses = listOf("192.168.1.114"),
+                        ),
+                        onPickImage = {},
+                        onDriveClick = {},
+                        onScan = {},
+                        onComputeChecksum = {},
+                        onVerifyChange = {},
+                        onClearTailChange = {},
+                        onFlashClick = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage("create-phone-usb.png")
+    }
+
+}
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h1830dp-xhdpi")
+class NetworkBootCreateScreenshotTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun captureNetworkBootSetup() {
+        composeRule.setContent {
+            PowerBootTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AmbientBackground(modifier = Modifier.matchParentSize())
+                    CreateScreen(
+                        state = readyState().copy(
+                            mode = FlashMode.NETWORK_BOOT,
+                            directBootFile = sampleDirectBootFile,
+                            networkAddresses = listOf("192.168.1.114"),
+                        ),
+                        onPickImage = {},
+                        onDriveClick = {},
+                        onScan = {},
+                        onComputeChecksum = {},
+                        onVerifyChange = {},
+                        onClearTailChange = {},
+                        onFlashClick = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage("create-network.png")
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h1040dp-xhdpi")
+class PhoneUsbActiveScreenshotTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun capturePhoneUsbActive() {
+        composeRule.setContent {
+            PowerBootTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AmbientBackground(modifier = Modifier.matchParentSize())
+                    PhoneUsbActiveScreen(operation = sampleActivePhoneUsb, onStop = {})
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage("phone-usb-active.png")
+    }
+
+}
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h1260dp-xhdpi")
+class NetworkBootActiveScreenshotTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun captureNetworkBootActive() {
+        composeRule.setContent {
+            PowerBootTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AmbientBackground(modifier = Modifier.matchParentSize())
+                    NetworkBootActiveScreen(operation = sampleActiveNetworkBoot, onStop = {})
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage("network-boot-active.png")
     }
 }

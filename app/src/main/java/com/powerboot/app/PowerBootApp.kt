@@ -59,6 +59,8 @@ import com.powerboot.app.ui.screens.FlashProgressScreen
 import com.powerboot.app.ui.screens.FlashResultScreen
 import com.powerboot.app.ui.screens.VentoyProgressScreen
 import com.powerboot.app.ui.screens.VentoyResultScreen
+import com.powerboot.app.ui.screens.PhoneUsbActiveScreen
+import com.powerboot.app.ui.screens.NetworkBootActiveScreen
 import com.powerboot.app.ui.theme.BrightCyan
 import com.powerboot.app.ui.theme.ElectricBlue
 import com.powerboot.app.ui.theme.Ink900
@@ -81,6 +83,9 @@ fun PowerBootApp(viewModel: MainViewModel = viewModel()) {
     }
     val isoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) viewModel.addVentoyIsos(uris)
+    }
+    val directBootFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.onDirectBootFileSelected(uri)
     }
     val logSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) viewModel.exportLog(uri)
@@ -149,6 +154,11 @@ fun PowerBootApp(viewModel: MainViewModel = viewModel()) {
                             onVentoyStyleChange = viewModel::setVentoyStyle,
                             onAddVentoyIsos = { isoPicker.launch(arrayOf("*/*")) },
                             onRemoveVentoyIso = viewModel::removeVentoyIso,
+                            onPickDirectBootFile = { directBootFilePicker.launch(arrayOf("*/*")) },
+                            onClearDirectBootFile = viewModel::clearDirectBootFile,
+                            onCheckPhoneUsbSupport = viewModel::checkPhoneUsbSupport,
+                            onRefreshNetwork = viewModel::refreshNetworkAddresses,
+                            onStartDirectBoot = viewModel::startDirectBoot,
                         )
 
                         AppTab.ACTIVITY -> ActivityScreen(
@@ -182,6 +192,16 @@ fun PowerBootApp(viewModel: MainViewModel = viewModel()) {
                         onPrimary = viewModel::backToSetupFromResult,
                         onViewActivity = viewModel::showActivityFromResult,
                         onBack = viewModel::backToSetupFromResult,
+                    )
+
+                    is FlashOperationUi.ActivePhoneUsb -> PhoneUsbActiveScreen(
+                        operation = operation,
+                        onStop = viewModel::stopDirectBoot,
+                    )
+
+                    is FlashOperationUi.ActiveNetworkBoot -> NetworkBootActiveScreen(
+                        operation = operation,
+                        onStop = viewModel::stopDirectBoot,
                     )
                 }
             }

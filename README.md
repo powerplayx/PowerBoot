@@ -2,36 +2,41 @@
 
 **A Rufus-inspired bootable USB creator for Android — written in Kotlin with Jetpack Compose and a dark navy / electric-blue theme.**
 
-PowerBoot brings two ways to prepare a bootable USB drive from a phone or tablet with USB On-The-Go:
+PowerBoot brings **four ways to boot a PC** from a phone or tablet — two mature USB-drive modes and two experimental direct-from-phone modes:
 
 1. **Single image** — write one raw disk image or hybrid ISO directly to the drive, then verify it.
 2. **Ventoy multi-ISO** — install Ventoy 1.1.19's boot chain and an exFAT data partition, then copy the ISO files you selected straight into that partition. One drive boots from a menu of as many ISOs as you like — no need to find or mount the second partition on Android.
+3. **Phone USB drive** *(experimental, root only)* — expose one ISO as a read-only USB CD-ROM or one IMG as a read-only USB disk through Android's USB gadget. The PC sees the phone itself as the boot drive. Requires root and kernel ConfigFS mass-storage support; stock phones can't use it.
+4. **Network boot** *(experimental, no root)* — serve one ISO or IMG plus official iPXE UEFI boot files over the local Wi-Fi/hotspot. A UEFI PC with HTTP Boot / Network Boot fetches the boot program from a URL shown by the app and iPXE tries to SAN-boot the file. No USB cable or root; compatibility is limited.
 
 It talks to USB mass-storage drives through Android's USB host APIs using the SCSI transparent command set over Bulk-Only Transport (BOT) — no root, no native library and no desktop PC.
 
-> **Scope, honestly:** this is an independent Android adaptation, not a line-for-line port of Rufus. Rufus relies on Windows APIs for general filesystem formatting, ISO extraction and bootloader installation. PowerBoot offers a robust **single-image raw-write mode** and a deliberately scoped **Ventoy 1.1.19 installer** (MBR/GPT, exFAT data partition, official VTOYEFI image) with **direct exFAT ISO copying**. It does not implement general-purpose formatting or a general bootloader toolkit. See [Limitations](#limitations).
+> **Scope, honestly:** this is an independent Android adaptation, not a line-for-line port of Rufus. Rufus relies on Windows APIs for general filesystem formatting, ISO extraction and bootloader installation. PowerBoot offers a robust **single-image raw-write mode** and a deliberately scoped **Ventoy 1.1.19 installer** (MBR/GPT, exFAT data partition, official VTOYEFI image) with **direct exFAT ISO copying**. The two direct-from-phone modes are **experimental**: Phone USB needs root and suitable kernel gadget support; Network boot depends on the PC's UEFI HTTP Boot/iPXE support and on the image containing a UEFI-bootable layout. It does not implement general-purpose formatting, legacy BIOS PXE or a general bootloader toolkit. See [Limitations](#limitations).
 
 ## Highlights
 
 | | |
 |---|---|
-| **Two modes** | Choose **Single image** or **Ventoy multi-ISO** at the top of the Create screen. Switching modes before starting never changes the drive. |
+| **Four modes** | Choose **Single image**, **Ventoy multi-ISO**, **Phone USB drive** or **Network boot** at the top of Create. The first two need a USB drive; the last two boot directly from a file on the phone (with the prerequisites below). Switching modes before starting never changes the drive. |
 | **Target drive** | Finds USB mass-storage interfaces (class 8, subclass 6, protocol `0x50`), asks Android for USB permission, then probes with `TEST UNIT READY`, `INQUIRY` and `READ CAPACITY(10/16)`. |
 | **Single image** | Uses Android's document picker (SAF) and inspects the image without loading it into memory: raw `.img/.raw/.dd/.bin/.wic` files and hybrid ISOs are accepted; optical-only ISOs, official Windows ISOs, compressed files and virtual disks are blocked with an explanation. The ISO 9660 tree is checked for `sources/install.wim` / `install.esd`. |
 | **Write & verify** | Streams the image to the drive with SCSI `WRITE(10/16)`, optionally zeroes the tail, then optionally reads every byte back with `READ(10/16)`, compares it with the source and reports SHA-256. |
 | **Ventoy mode** | Installs **Ventoy 1.1.19** (bundled official files, SHA-256 checked at runtime) using MBR or GPT: writes the GRUB boot code and `core.img`, builds a 32 MiB **VTOYEFI** partition from the official `ventoy.disk.img`, and creates the exFAT **Ventoy** data partition. Works on 512-byte-sector drives; use GPT for drives over 2 TB. |
 | **ISO queue** | In Ventoy mode tap **Add ISOs** and multi-select `.iso` files before installing. PowerBoot validates that they fit, then after VTOYEFI is written it copies them directly into the exFAT Ventoy partition — directory entries, allocation bitmap and contiguous file clusters included. Remove any item from the list before starting. |
 | **After Ventoy install** | The selected ISOs are already on the Ventoy partition. Unplug the drive, boot the PC and choose one from Ventoy's boot menu. Android doesn't need to mount the second partition; to add more ISOs later, copy them onto the Ventoy partition from a PC. |
+| **Phone USB drive** *(root, experimental)* | Checks for root, an Android USB gadget at `/config/usb_gadget`, a UDC and ConfigFS mass-storage support. With the user's root manager, attaches the selected file as read-only `mass_storage.pb0`: ISO → virtual USB CD-ROM, IMG → virtual USB disk. Keeps normal USB functions restored on stop. Not usable on the unrooted Mi Pad 5. |
+| **Network boot** *(no root, experimental)* | Serves the selected ISO/IMG, official iPXE 2.0.0 UEFI/Secure Boot files and generated iPXE scripts from a local HTTP server with Range support. The PC's UEFI HTTP Boot fetches iPXE from a phone LAN URL; iPXE then tries to SAN-boot the file. UEFI only, no legacy BIOS PXE; optical-only ISOs and many Windows ISOs may fail. |
 | **Safety** | USB permission is requested per drive; the primary action requires an explicit confirmation dialog and a checked “I understand…” box; progress screens ask before stopping and keep the screen awake. |
 | **Activity log** | Timestamped in-memory session log with levels, exportable as a `.txt` file through the system save dialog. |
 | **Design** | Jetpack Compose Material 3, custom navy / electric-blue dark theme, custom progress ring, responsive single-column layout, and a USB flash-drive vector adaptive icon (plus a matching monochrome icon and in-app brand mark). |
-| **Privacy** | No `INTERNET` permission, no telemetry, no ads, no analytics. Images and ISOs never leave the phone. |
+| **Privacy** | No telemetry, no ads, no analytics. PowerBoot requests the `INTERNET` permission **only** because the experimental Network boot mode needs to open a local HTTP server; it makes no outbound internet requests, and the server runs only after you tap Start. Images/ISOs are never uploaded anywhere. |
 
 ## Screens
 
-- **Create** — choose a method → target drive → single boot image + flash options, or Ventoy setup + ISO file queue + partition style → confirm → start.
+- **Create** — choose a method → for USB modes pick a target drive and the single-image/Ventoy setup; for **Phone USB drive** check root support and choose an ISO/IMG; for **Network boot** choose an ISO/IMG and check the phone's Wi-Fi address → Start.
 - **Progress** — overall progress ring, current stage, speed / elapsed / remaining, stage timeline, stop confirmation.
 - **Result** — verified raw-write summary with SHA-256, or a Ventoy success summary listing the copied ISOs with next steps and Secure Boot notes; failures include recovery guidance.
+- **Direct-boot active screens** — for Phone USB: the file/mode and stop button; for Network boot: all four UEFI boot URLs (x86-64/ARM64 × Secure Boot on/off) and stop button.
 - **Activity** — newest-first timestamped log, save and clear.
 - **About** — capabilities, limits, Rufus/Ventoy attribution, GPL-3.0 licence and notices.
 
@@ -39,13 +44,18 @@ It talks to USB mass-storage drives through Android's USB host APIs using the SC
 
 ![PowerBoot UI overview: single-image flow and Ventoy multi-ISO flow](docs/screenshots/overview.png)
 
-These images are rendered from the real Jetpack Compose screens by the Robolectric UI tests (not mockups or Photoshop). Individual captures: [single-image setup](docs/screenshots/create-ready.png), [Ventoy setup](docs/screenshots/create-ventoy.png), [empty state](docs/screenshots/home-empty.png), [single-image progress](docs/screenshots/progress-writing.png), [single-image success](docs/screenshots/result-success.png), [Ventoy progress](docs/screenshots/ventoy-progress.png), [Ventoy success](docs/screenshots/ventoy-result.png) and [About](docs/screenshots/about.png). The tall Create captures show the whole vertically scrolling page at once.
+These images are rendered from the real Jetpack Compose screens by the Robolectric UI tests (not mockups or Photoshop). Individual captures: [single-image setup](docs/screenshots/create-ready.png), [Ventoy setup](docs/screenshots/create-ventoy.png), [Phone USB setup](docs/screenshots/create-phone-usb.png), [Network boot setup](docs/screenshots/create-network.png), [empty state](docs/screenshots/home-empty.png), [single-image progress](docs/screenshots/progress-writing.png), [single-image success](docs/screenshots/result-success.png), [Ventoy progress](docs/screenshots/ventoy-progress.png), [Ventoy success](docs/screenshots/ventoy-result.png), [Phone USB active](docs/screenshots/phone-usb-active.png), [Network boot active](docs/screenshots/network-boot-active.png) and [About](docs/screenshots/about.png). The tall Create captures show the whole vertically scrolling page at once.
 
 ### Verified on a real device
 
-![PowerBoot running on a Xiaomi Pad 5](docs/screenshots/mi-pad-5.png)
+![PowerBoot 1.3.0 showing its four boot modes on a Xiaomi Pad 5](docs/screenshots/mi-pad-5.png)
 
-On 2026-12-24 **PowerBoot 1.2.1** was installed and launched on a **Xiaomi Pad 5 (`21051182G`, Android 13)**. The screenshot above is that build showing the new **USB flash-drive brand mark**. Earlier that day, PowerBoot 1.2.0 (the same app functionality without the icon refresh) queued two real ISOs through Android's document picker: `ubuntu-26.04.1-desktop-amd64.iso` (6.04 GB) and `Win11_25H2_English_x64_v2.iso` (7.89 GB), both from the tablet's Downloads folder. The Kingston DataTraveler 3.0 (28.9 GB, 512-byte sectors) was detected after retrying a read-only probe, and the preview calculated 28.8 GB exFAT Ventoy data, 32.0 MB VTOYEFI, 2 ISO files / 13.9 GB to copy and 14.9 GB free after copying. **No write was started and the USB drive was not modified**; actual single-image flashing, Ventoy installation with ISO copying and boot-from-USB still need the [device testing checklist](docs/DEVICE_TESTING.md).
+On 2026-12-24 **PowerBoot 1.3.0** (debug build, versionCode 5) was installed and launched on a **Xiaomi Pad 5 (`21051182G`, Android 13, unrooted)**. The screenshot above is that build showing the new four-mode chooser: Single image, Ventoy multi-ISO, Phone USB drive and Network boot.
+
+- **Phone USB drive on the real unrooted tablet:** tapping **Check root & USB support** correctly reported **“Phone USB drive isn't available on this phone — Root access isn't available on this phone”** with the explanation that `su` can't be run. No root prompt, USB change or crash occurred. See [the captured screen](docs/screenshots/mi-pad-5-phone-usb.png). The root-gadget start/stop path itself could not be run without root.
+- **Network boot on the real tablet, verified from a PC on the same Wi-Fi:** selected the actual `ubuntu-26.04.1-desktop-amd64.iso` from Downloads through the picker and started the server at `http://192.168.1.114:8080`. From the PC I fetched the status page, `/x86_64/autoexec.ipxe` (chained `http://192.168.1.114:8080/boot.ipxe`), `/boot.ipxe` (`sanboot http://192.168.1.114:8080/image`), and `/x86_64/ipxe.efi` (SHA-256 matched the pinned iPXE file). `HEAD /image` returned `Content-Length: 6482409472`; `Range: bytes=1048576-1049600` returned `206` with 1,025 bytes and the correct `Content-Range`; `Range: bytes=-512` returned `206` with 512 bytes. Pressing Back stopped the server (`Network boot server stopped.` in logcat) and the port stopped answering. **No PC was actually booted from iPXE** in this check, and no USB drive was written.
+
+Earlier on the same day, PowerBoot 1.2.0 had queued two real ISOs through Android's picker (`ubuntu-26.04.1-desktop-amd64.iso`, 6.04 GB, and `Win11_25H2_English_x64_v2.iso`, 7.89 GB) and successfully probed a Kingston DataTraveler 3.0 (28.9 GB, 512-byte sectors) for Ventoy; no USB write was started then either. Actual single-image flashing, Ventoy installation, a real root USB-gadget mount and PC boot from both direct modes still need the [device testing checklist](docs/DEVICE_TESTING.md).
 
 ## Requirements
 
@@ -54,6 +64,8 @@ On 2026-12-24 **PowerBoot 1.2.1** was installed and launched on a **Xiaomi Pad 5
 - A USB flash drive, USB card reader with a card inserted, or a USB SSD enclosure that exposes the **SCSI transparent command set over Bulk-Only Transport** (`class 8 / subclass 6 / protocol 0x50`). UAS-only SSDs, hubs, docks and optical drives are not supported.
 - **Single image:** a raw disk image or a **hybrid** ISO. For example Ubuntu, Fedora, Linux Mint, Debian hybrid ISOs, Raspberry Pi OS `.img`, Armbian `.img` or similar raw-writable images.
 - **Ventoy mode:** a drive with 512-byte logical sectors and at least 64 MB of capacity. MBR works up to 2 TB; use GPT for larger drives. Selected `.iso` files must fit in the free space on the Ventoy data partition. You can install with no ISOs and add them later from a PC. You also need a PC that can boot from USB.
+- **Phone USB drive:** root access (for example Magisk/KernelSU), an existing Android USB gadget under `/config/usb_gadget` or `/sys/kernel/config/usb_gadget`, a UDC, and `CONFIG_USB_CONFIGFS_MASS_STORAGE=y` (FunctionFS alone isn't implemented). The tablet's kernel supports mass storage, but the Mi Pad 5 is unrooted so this mode is unavailable there. Needs a USB **data** cable to the PC.
+- **Network boot:** a UEFI PC whose firmware has an HTTP Boot / Network Boot menu that lets you enter a URL (or can be pointed at one), and a phone + PC on the same Wi-Fi network or the PC connected to the phone's hotspot. No root, no USB cable. Only UEFI (no legacy BIOS PXE). Best with a UEFI-bootable IMG or hybrid ISO.
 
 ## Build
 
@@ -63,16 +75,16 @@ Prerequisites: **JDK 17**, **Android SDK Platform 35**, **Build-Tools 35.0.0** (
 # Point Gradle at your Android SDK (or create local.properties with sdk.dir=...)
 export ANDROID_HOME=/path/to/android-sdk
 
-./gradlew testDebugUnitTest        # 60 JVM + Robolectric tests
+./gradlew testDebugUnitTest        # JVM + Robolectric tests (count is in the Tests section)
 ./gradlew assembleDebug
 ```
 
-On Windows use `gradlew.bat`. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`; copies of the built artifacts are provided at `dist/PowerBoot-1.2.1-debug.apk` and `dist/PowerBoot-1.2.1-release.apk`. The release APK is R8-minified and signed with the debug keystore for local installation; it bundles the official Ventoy boot assets. See [Build size](#build-size) below for current sizes.
+On Windows use `gradlew.bat`. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`; copies of the built artifacts are provided at `dist/PowerBoot-1.3.0-debug.apk` and `dist/PowerBoot-1.3.0-release.apk`. The release APK is R8-minified and signed with the debug keystore for local installation; it bundles the official Ventoy and iPXE boot assets. See [Build size](#build-size) below for current sizes.
 
 Install on a connected phone:
 
 ```bash
-adb install -r dist/PowerBoot-1.2.1-debug.apk
+adb install -r dist/PowerBoot-1.3.0-debug.apk
 ```
 
 A release build can be produced with `./gradlew assembleRelease`. For local convenience the release build type is signed with the debug keystore; **replace that with a private release keystore before publishing** (see `app/build.gradle.kts`). R8 shrinking is enabled for release.
@@ -81,7 +93,7 @@ A release build can be produced with `./gradlew assembleRelease`. For local conv
 
 ### Choose a method
 
-At the top of **Create**, pick **Single image** or **Ventoy multi-ISO**. Connect the USB drive through an OTG adapter, tap it and allow Android's USB-access prompt. PowerBoot reads the drive's capacity and sector size; with one drive it is selected automatically once accessible.
+At the top of **Create**, pick **Single image**, **Ventoy multi-ISO**, **Phone USB drive** or **Network boot**. For the two USB-drive modes, connect the drive through an OTG adapter, tap it and allow Android's USB-access prompt. PowerBoot reads the drive's capacity and sector size; with one drive it is selected automatically once accessible. The two direct-from-phone modes don't need a USB drive.
 
 ### Single image
 
@@ -105,6 +117,29 @@ At the top of **Create**, pick **Single image** or **Ventoy multi-ISO**. Connect
 7. When the result says **Multi-ISO drive ready**, it lists the copied ISO files. Unplug the drive, boot the target PC, pick the USB drive in the firmware boot menu, then choose an ISO from Ventoy's menu. On a Secure Boot PC, the first boot may ask you to enroll Ventoy's key in MOK Manager.
 8. To add more ISOs later, copy them from a PC onto the exFAT partition labelled **Ventoy**. No reformatting is needed for each new ISO. Installing with no ISOs selected still works; the result includes the steps for copying them later.
 
+### Phone USB drive (experimental, root required)
+
+1. Select **Phone USB drive**. Read the root warning and tap **Check root & USB support**. This asks your root manager for access and inspects Android's USB gadget. On stock/unrooted Android it reports that root isn't available and stops here — PowerBoot never roots the phone.
+2. If the check passes, tap **Choose ISO or IMG** and pick a file. An `.iso` is exposed as a **read-only USB CD-ROM**; an `.img` is exposed as a **read-only USB disk**. A raw disk IMG needs a bootable partition table; an ISO boots only if the PC's firmware can boot from a virtual CD-ROM.
+3. Tap **Start phone USB drive**. PowerBoot attaches a `mass_storage.pb0` function to Android's existing USB gadget, sets it read-only, and binds it to the UDC. Keep the app open and the screen on.
+4. Connect the phone to the PC with a USB **data** cable (not an OTG adapter). Open the PC boot menu and pick the phone's USB CD-ROM or USB disk, then boot from the file.
+5. Return to PowerBoot and tap **Stop phone USB drive**. Normal USB functions are requested again; if USB still looks wrong, a reboot restores it. Android's MTP/ADB may disconnect while active.
+
+This mode is **experimental and untested on rooted hardware in this project's environment**. Your Mi Pad 5 is unrooted; its kernel advertises `CONFIG_USB_CONFIGFS_MASS_STORAGE=y`, `CONFIG_USB_CONFIGFS_F_FS=y`, `CONFIG_USB_GADGET=y` and a `a600000.dwc3` UDC, but no `su` is present. PowerBoot checks all of this before offering Start and refuses cleanly when something is missing. Only ConfigFS mass storage is used — no FunctionFS backend is implemented. Vendor init may reclaim the USB gadget on some ROMs.
+
+### Network boot (experimental, no root)
+
+1. Connect the phone to the same Wi-Fi network as the PC, or turn on the phone's Wi-Fi hotspot and connect the PC to it. Select **Network boot**; the app shows the phone's IPv4 address. Tap **Refresh** after changing networks.
+2. Tap **Choose ISO or IMG** and pick one file. This mode is experimental: it works best with a UEFI-bootable IMG or a hybrid ISO whose layout includes a UEFI boot partition. Optical-only ISOs and many Windows ISOs may fail to boot.
+3. Tap **Start network boot server**. PowerBoot binds a local HTTP server (port 8080 if free, otherwise a free port) and serves:
+   - official iPXE 2.0.0 `ipxe.efi` for x86-64 and ARM64, plus Secure Boot shims (`shimx64.efi`, `shimaa64.efi`) and `autoexec.ipxe` scripts from the same directories;
+   - a generated `boot.ipxe` that runs `sanboot http://<phone>:<port>/image`;
+   - the selected file at `/image` with HTTP `Range` support so iPXE fetches only the pieces it needs.
+4. On the PC, open the **UEFI** boot menu and choose **HTTP Boot** / **Network Boot**. Enter one of the four URLs shown in the app: UEFI x86-64 or ARM64, with Secure Boot ON (shim URL) or OFF (`ipxe.efi` URL). iPXE loads automatically, fetches the boot script and tries to SAN-boot the selected image. The PC must allow entering a boot URL (or your router must be configured to point at it).
+5. Keep PowerBoot open and the phone awake while the PC boots. Tap **Stop network boot server** when done (leaving the active screen also stops it).
+
+No legacy BIOS PXE, DHCP or TFTP server is included. Secure Boot may accept the signed iPXE shim but still refuse the chosen ISO/IMG's own bootloader; disable Secure Boot on the PC if needed. Only use the server on a network you trust. PowerBoot makes no outbound network requests; the HTTP server runs only while the Network boot active screen is open.
+
 The [device testing checklist](docs/DEVICE_TESTING.md) has a manual QA matrix, sample images and expected log output. More details on the Ventoy layout and bundle provenance are in [docs/VENTOY.md](docs/VENTOY.md).
 
 ## Limitations
@@ -115,9 +150,12 @@ The [device testing checklist](docs/DEVICE_TESTING.md) has a manual QA matrix, s
 - **File names are made exFAT-safe.** Characters `<>:"/\|?*` and control characters become `_`, trailing dots/spaces are removed, names are truncated to 255 UTF-16 code units (keeping the extension), and duplicate names get ` (2)`, ` (3)`, … suffixes. The selected original name stays visible in the queue and result, but the file on the Ventoy partition may differ slightly.
 - **Ventoy mode requires 512-byte logical sectors** (native 4K drives are rejected, matching upstream Ventoy's Linux installer). It needs at least 64 MB, and MBR cannot address more than 2 TB — choose GPT there.
 - **Ventoy compatibility is not guaranteed for every ISO.** ISO files can boot only if Ventoy supports them and the PC firmware is compatible. PowerBoot does not download ISOs or verify whether a particular ISO boots.
+- **Phone USB drive is root-only and experimental.** It needs an existing Android USB gadget, a UDC, writable ConfigFS and `CONFIG_USB_CONFIGFS_MASS_STORAGE`. FunctionFS alone isn't implemented. Root, SELinux policy and vendor init vary by ROM, so the gadget setup may be overwritten or refused. It has not been exercised on a rooted device in this environment (the Mi Pad 5 has no root); only its detection and script generation are tested. PowerBoot never roots a phone, and only attaches the file read-only. An ISO appears as USB CD-ROM and an IMG as USB disk — not every firmware can boot from those.
+- **Network boot is experimental.** It needs a UEFI PC with an HTTP Boot / Network Boot menu that accepts a URL (or equivalent DHCP/router setup) and a phone and PC on the same Wi-Fi/hotspot. No legacy BIOS PXE, DHCP or TFTP server is included. iPXE SAN boot over HTTP works best with a UEFI-bootable IMG or hybrid ISO; optical-only ISOs, many Windows ISOs and images without a UEFI-bootable layout may fail. Secure Boot can refuse the image's own bootloader. End-to-end PC boot has not been verified in this environment; the HTTP server, Range handling, generated scripts and asset integrity are covered by JVM tests. Only use it on a network you trust.
+- **`INTERNET` permission is for the local Network boot server only.** PowerBoot has no ads, analytics or telemetry and makes no outbound internet requests. The permission is required to bind a listening socket; the server runs only after you tap Start in Network boot and stops when you leave the active screen. Images are served only to clients that can reach the phone's local IP/port. Phone USB needs no network permission.
 - **No compression support**: `.zip`, `.gz`, `.xz`, `.bz2`, `.7z`, `.rar`, `.zst`, `.lz4` must be extracted first. **No DMG / VHD / VHDX / VDI / VMDK conversion.**
 - **No UAS-only drives, USB hubs/docks or optical drives.** Only SCSI Bulk-Only Transport is implemented; multi-LUN readers use LUN 0.
-- **No background service.** Writes run while the app and its ViewModel are alive; leaving or killing the app can leave a drive incomplete. The screen is kept awake during an operation. A foreground service is a sensible next step for long writes.
+- **No foreground service.** Writes and both direct-boot modes run while the app and its ViewModel are alive; leaving or killing the app can leave a drive incomplete or stop the HTTP server/leave a root gadget active. The screen is kept awake during an operation. A foreground service is a sensible next step for long writes and direct-boot sessions.
 - **Requires a reasonably standard USB mass-storage implementation.** Cheap or unusual bridges may time out, ignore `SYNCHRONIZE CACHE`, or return unusual sense codes. Logs and sense translation are included to help diagnose them.
 - **USB writing has not yet been verified on physical OTG hardware.** The release APK is verified to install and launch on a Xiaomi Pad 5 (Android 13), and the protocol framing, command encoding, image classifier, flash/verify engine, Ventoy layout, exFAT builder and ISO-copy writer are covered by automated tests. The real USB transport and boot-from-USB results still need end-to-end validation with a physical drive.
 
@@ -126,16 +164,19 @@ The [device testing checklist](docs/DEVICE_TESTING.md) has a manual QA matrix, s
 ```
 MainActivity
   └─ PowerBootApp (Compose, Material 3, dark blue theme)
-       ├─ CreateScreen → mode chooser, drive, single-image or Ventoy setup
+       ├─ CreateScreen → four-mode chooser, drive/Single/Ventoy or direct-from-phone setup
        ├─ FlashProgressScreen / FlashResultScreen       (single image)
        ├─ VentoyProgressScreen / VentoyResultScreen     (Ventoy multi-ISO)
+       ├─ PhoneUsbActiveScreen / NetworkBootActiveScreen (experimental direct boot)
        ├─ ActivityScreen / AboutScreen
        └─ MainViewModel  (StateFlow state machine, USB permission broadcasts)
             ├─ UsbDriveRepository ── UsbManager, UsbDeviceConnection
             │    └─ MassStorageBlockDevice ── BulkOnlyTransport ── CBW / data / CSW
             ├─ ImageRepository ── ContentResolver (SAF), SHA-256 stream
             ├─ FlashEngine (pure Kotlin) ── single-image raw write + verification
-            └─ VentoyInstaller + VentoyExFatPlanner + VentoyAssets + VentoyExFatFormatter (pure Kotlin)
+            ├─ VentoyInstaller + VentoyExFatPlanner + VentoyAssets + VentoyExFatFormatter
+            ├─ PhoneUsbGadgetManager (root su + Android USB ConfigFS gadget)
+            └─ NetworkBootServer + ContentBootFileSource + BootNetworkAddresses
 ```
 
 ### USB data path
@@ -172,6 +213,16 @@ Ventoy mode follows upstream Ventoy 1.1.19's Linux installer layout for 512-byte
 
 All bundled Ventoy files come unmodified from the official `ventoy-1.1.19-linux.tar.gz` (archive SHA-256 `7eaa775fc5ecaef75ee81b5f0e98c976560db8e1d4032190ea8d70144da1e4a9`). `VentoyAssets` decompresses `core.img.xz` and `ventoy.disk.img.xz` on `Dispatchers.IO` and checks the decompressed SHA-256 digests against pinned values before writing anything. See [docs/VENTOY.md](docs/VENTOY.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the exact hashes, layout and attribution. The exFAT builder and install sequence were adapted from [Ventoid](https://github.com/GPLaider/Ventoid) (GPL-3.0-only); Ventoy remains the work of the Ventoy project.
 
+### Direct-from-phone modes (experimental)
+
+**Phone USB drive — root only.** The manager first runs a user-initiated `su` diagnostic: `id -u`, locates the existing gadget under `/config/usb_gadget` or `/sys/kernel/config/usb_gadget`, reads the UDC name and config directory, and probes that a `mass_storage` function directory can be created. It refuses to continue without root, a writable gadget, a UDC, a config and `CONFIG_USB_CONFIGFS_MASS_STORAGE`; FunctionFS is reported but not implemented as a backend.
+
+When started, PowerBoot opens the selected document with a persistent file descriptor, asks root to resolve its local path (`readlink -f /proc/<pid>/fd/<fd>`), and builds a `mass_storage.pb0` function with `lun.0/cdrom` set for ISO or 0 for IMG, `ro=1`, `removable=1`, `lun.0/file` pointing at the document, and a symlink from Android's existing config (`configs/c.1`). It saves the original `sys.usb.config`, binds the UDC and keeps the descriptor open. Stopping unbinds the UDC, removes the symlink/function, and sets `sys.usb.config` to `none` and back to the saved value so Android's normal USB functions return. If setup fails, a cleanup path restores the gadget. The scripts are pure strings and are syntax-checked with `bash -n` in tests where bash is available; the actual gadget path can't run on the unrooted test tablet. Kernel options observed on the Mi Pad 5 (Android 13) include `CONFIG_USB_GADGET=y`, `CONFIG_USB_DWC3=y`, `CONFIG_USB_CONFIGFS=y`, `CONFIG_USB_CONFIGFS_MASS_STORAGE=y`, `CONFIG_USB_CONFIGFS_F_FS=y`, and UDC `a600000.dwc3`; there is no `su`, so the mode reports "Root access isn't available on this phone".
+
+**Network boot — no root.** `NetworkBootServer` is a small pure-JVM HTTP/1.1 server bound to local port 8080 (falling back to a free port). It serves unmodified iPXE 2.0.0 `ipxe.efi` (x86-64, ARM64), Secure Boot shims (`shimx64.efi`, `shimaa64.efi`; iPXE loads the matching `ipxe.efi` from the same directory), generated `autoexec.ipxe`/`boot.ipxe` scripts and `/image` from `ContentBootFileSource`. `/image` supports `Range: bytes=start-end`, open-ended and suffix ranges, plus HEAD, so iPXE SAN boot can fetch chunks randomly; the server streams in 256 KiB chunks and never buffers the ISO. `autoexec.ipxe` runs `dhcp`, chains `boot.ipxe`, and `boot.ipxe` calls `sanboot http://<host>:<port>/image`. The server derives `<host>` from the request Host header, so URLs work for whichever of the phone's IPv4 addresses the PC used. It isn't a PXE/DHCP/TFTP server and does not support legacy BIOS.
+
+The iPXE files are official v2.0.0 release binaries. `app/src/main/assets/ipxe/README.txt` lists hashes and provenance; the release archive SHA-256 is `01a526d4cc791fc30362259c609d6c506cc64a7bdff51b9a5eb788354e17eee1`. `THIRD_PARTY_NOTICES.md` records the GPL-2.0-or-later licence.
+
 ## Project layout
 
 ```text
@@ -185,6 +236,8 @@ app/src/main/java/com/powerboot/app/
     VentoyInstaller.kt            MBR/GPT + bootloader + exFAT + VTOYEFI install
     VentoyExFatFormatter.kt       exFAT bare-metal formatter for Ventoy's data partition
     VentoyExFatPlanner.kt         ISO space validation, name/entry sets, cluster allocation
+    NetworkBootServer.kt          local HTTP/iPXE server, Range-aware image streaming
+    BootNetworkAddresses.kt       local IPv4 address discovery
     ScsiBotProtocol.kt            CBW / CSW framing
     ScsiCommands.kt               CDB builders + response parsers
     ImageClassifier.kt            safe image classification
@@ -193,20 +246,24 @@ app/src/main/java/com/powerboot/app/
     MassStorageBlockDevice.kt     Bulk-Only Transport + SCSI block device
     ImageRepository.kt            SAF streams, positioned reads, SHA-256
     VentoyAssets.kt               pinned-hash loader for bundled Ventoy files
+    ContentBootFileSource.kt      SAF document → seekable HTTP Range stream
+    PhoneUsbGadgetManager.kt      root detection + Android USB mass-storage gadget scripts
   ui/
     MainViewModel.kt              state machine, broadcasts, single/Ventoy jobs
     UiModels.kt                   UI state, modes, setup validation
     components/CommonUi.kt        theme primitives and shared components
-    screens/                      Create / Flash / Ventoy / Activity / About
+    screens/                      Create / Flash / Ventoy / DirectBoot / Activity / About
     theme/                        Color.kt, Theme.kt
 app/src/main/assets/ventoy/       official Ventoy 1.1.19 files + provenance/readme
+app/src/main/assets/ipxe/         official iPXE 2.0.0 UEFI + Secure Boot shims + hashes
 app/src/test/java/...             JVM unit tests + Robolectric / Roborazzi UI tests
 docs/VENTOY.md                    Ventoy layout, hashes and post-install steps
+docs/DIRECT_BOOT.md               experimental Phone USB and Network boot details/limits
 docs/DEVICE_TESTING.md            manual QA checklist
 docs/screenshots/                 rendered preview captures + real Mi Pad 5 photo
-dist/PowerBoot-1.2.1-debug.apk    installable debug build
-dist/PowerBoot-1.2.1-release.apk  R8-minified build (debug-key signed for local use)
-THIRD_PARTY_NOTICES.md            Ventoy / Ventoid / XZ attribution
+dist/PowerBoot-1.3.0-debug.apk    installable debug build
+dist/PowerBoot-1.3.0-release.apk  R8-minified build (debug-key signed for local use)
+THIRD_PARTY_NOTICES.md            Ventoy / Ventoid / XZ / iPXE attribution
 ```
 
 ## Tests
@@ -224,20 +281,22 @@ THIRD_PARTY_NOTICES.md            Ventoy / Ventoid / XZ attribution
 - `VentoyExFatPlannerTest` — empty plans, contiguous allocation, exFAT-safe and unique names, 255-unit truncation, space rejection, 350-file root-directory expansion across clusters, directory entry types/flags, name hash, set checksum and timestamps.
 - `VentoyIsoInstallTest` — full installs with two differently sized ISOs and with 350 small ISOs spanning two root clusters, verifying directory entries, allocation bitmap, root FAT chain, exact file bytes and zero padding; cancellation during copy, short sources and oversized ISO prechecks.
 - `VentoyAssetsTest` — Robolectric test that loads the real bundled assets, decompresses the `.xz` images and checks their official SHA-256 digests and Secure Boot markers.
-- `FormattersTest` and `UiModelsTest` — size/time/speed formatting, single-image blockers, and Ventoy-mode fit/blocker paths including ISO queue space validation.
+- `NetworkBootServerTest` — starts the real HTTP server on localhost and verifies iPXE asset routes, generated `autoexec.ipxe`/`boot.ipxe`, HTML escaping, 404/405 responses, full GET, HEAD, Range requests (closed/open/suffix/clamped), 416 handling and shutdown. This runs on the JVM, not against a booting PC.
+- `PhoneUsbGadgetManagerTest` — parses root diagnostics, checks the generated detection/start/stop scripts for required ConfigFS mass-storage steps, read-only/CD-ROM flags, path quoting, cleanup and config restoration; runs `bash -n` on generated scripts when bash is available. It cannot execute the root gadget path in this environment.
+- `FormattersTest` and `UiModelsTest` — size/time/speed formatting, single-image blockers, Ventoy ISO queue validation, direct-boot file/root/network prerequisite validation and active-operation busy states.
 - `MainActivityTest` — launches the real exported Activity (theme, edge-to-edge setup and default ViewModel factory) under Robolectric and checks bottom navigation into About.
-- `PowerBootScreenshotTest`, `CreateScreenScreenshotTest`, `ProgressScreenScreenshotTest`, `VentoyCreateScreenshotTest`, `VentoyProgressScreenshotTest`, `VentoyResultScreenshotTest` — real app-shell navigation plus deterministic renders of the single-image and Ventoy setup/progress/result screens. `VentoyCreateInteractionTest` clicks the ISO remove/add controls and checks the multi-ISO confirmation, its ISO list and the acknowledgement requirement. The PNGs live in `docs/screenshots/`.
+- `PowerBootScreenshotTest`, `CreateScreenScreenshotTest`, `ProgressScreenScreenshotTest`, `VentoyCreateScreenshotTest`, `VentoyProgressScreenshotTest`, `VentoyResultScreenshotTest`, `PhoneUsbCreateScreenshotTest`, `NetworkBootCreateScreenshotTest`, `PhoneUsbActiveScreenshotTest`, `NetworkBootActiveScreenshotTest` — real app-shell navigation plus deterministic renders of all setup/active/progress/result screens. `VentoyCreateInteractionTest` clicks the ISO remove/add controls and checks the multi-ISO confirmation, its ISO list and the acknowledgement requirement. The PNGs live in `docs/screenshots/`.
 
-The 73 tests, `lintDebug`, and debug/release APK builds are run in this environment with JDK 17 and Android SDK 35. Robolectric runs on the JVM; it validates the Compose UI tree and rendering but does **not** replace testing against real USB hardware. See the device checklist.
+The 86 tests, `lintDebug`, and debug/release APK builds are run in this environment with JDK 17 and Android SDK 35. Robolectric runs on the JVM; it validates the Compose UI tree and rendering but does **not** replace testing against real USB hardware. See the device checklist.
 
 ## Build size
 
 | Artifact | Size | Notes |
 |---|---|---|
-| [PowerBoot-1.2.1-release.apk](dist/PowerBoot-1.2.1-release.apk) | 15.0 MB (14.4 MiB) | R8-minified/shrunk; debug-key signed for local installation; includes the Ventoy 1.1.19 assets |
-| [PowerBoot-1.2.1-debug.apk](dist/PowerBoot-1.2.1-debug.apk) | 30.8 MB (29.3 MiB) | Debug signing and full Compose tooling |
+| [PowerBoot-1.3.0-release.apk](dist/PowerBoot-1.3.0-release.apk) | 17.5 MB (16.7 MiB) | R8-minified/shrunk; debug-key signed for local installation; includes Ventoy 1.1.19 and iPXE 2.0.0 assets |
+| [PowerBoot-1.3.0-debug.apk](dist/PowerBoot-1.3.0-debug.apk) | 33.4 MB (31.9 MiB) | Debug signing and full Compose tooling |
 
-The `.xz` Ventoy assets add roughly 14 MB to both variants; they are decompressed and SHA-256 checked in memory only when Ventoy mode is used.
+The `.xz` Ventoy assets add roughly 14 MB and the six iPXE UEFI binaries add roughly 5 MB to both variants; Ventoy assets are decompressed and SHA-256 checked in memory only when Ventoy mode is used, and the iPXE files are served only in Network boot mode.
 
 ## Credits, licence and disclaimer
 
@@ -247,9 +306,11 @@ Ventoy mode uses **[Ventoy](https://github.com/ventoy/Ventoy) 1.1.19** by the Ve
 
 The exFAT layout builder and install sequence were adapted from **[Ventoid](https://github.com/GPLaider/Ventoid)** (GPL-3.0-only), copyright Ventoid contributors. XZ decompression uses [XZ for Java](https://tukaani.org/xz/java.html) (public domain). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
 
+Network boot serves unmodified **[iPXE](https://ipxe.org) 2.0.0** UEFI binaries and Secure Boot shims (GPL-2.0-or-later). PowerBoot is independent and not affiliated with or endorsed by the iPXE project.
+
 PowerBoot is also **not affiliated with or endorsed by the Rufus project**, and contains no Rufus source code, icons or artwork. “Rufus” is used only to credit and describe the original project.
 
-PowerBoot 1.2.1 — Copyright © 2026 PowerBoot contributors.
+PowerBoot 1.3.0 — Copyright © 2026 PowerBoot contributors.
 
 This program is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License** as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed **WITHOUT ANY WARRANTY**; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text, also bundled in the app under “About → View GPL-3.0 licence & notices”.
 

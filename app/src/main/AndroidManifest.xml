@@ -6,6 +6,10 @@
         android:name="android.hardware.usb.host"
         android:required="false" />
 
+    <!-- Needed only for the experimental local Network boot HTTP server (it listens on the
+         local Wi-Fi/hotspot). PowerBoot has no ads, analytics or outbound internet features. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
@@ -28,4 +32,3 @@
     </application>
 
 </manifest>
-

@@ -21,6 +21,8 @@ import com.powerboot.app.core.FlashResult
 import com.powerboot.app.core.FlashStage
 import com.powerboot.app.core.Formatters
 import com.powerboot.app.core.ImageTooLargeException
+import com.powerboot.app.core.BootNetworkAddresses
+import com.powerboot.app.core.NetworkBootServer
 import com.powerboot.app.core.VerificationException
 import com.powerboot.app.core.VentoyFit
 import com.powerboot.app.core.VentoyInstallResult
@@ -30,8 +32,13 @@ import com.powerboot.app.core.VentoyPartitionStyle
 import com.powerboot.app.core.VentoyProgress
 import com.powerboot.app.core.VentoyStage
 import com.powerboot.app.data.DriveProbe
+import com.powerboot.app.data.ContentBootFileSource
 import com.powerboot.app.data.ImageRepository
 import com.powerboot.app.data.MassStorageBlockDevice
+import com.powerboot.app.data.PhoneUsbGadgetManager
+import com.powerboot.app.data.PhoneUsbStartResult
+import com.powerboot.app.data.PhoneUsbStopResult
+import com.powerboot.app.data.PhoneUsbSupport
 import com.powerboot.app.data.UsbDriveRepository
 import com.powerboot.app.data.UsbMassStorageException
 import com.powerboot.app.data.UsbPermissionMissingException
@@ -62,6 +69,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val imageRepo = ImageRepository(application)
     private val flashEngine = FlashEngine()
     private val ventoyInstaller = VentoyInstaller()
+    private val phoneUsbGadget = PhoneUsbGadgetManager(application)
     private val permissionAction = "${application.packageName}.action.USB_PERMISSION"
 
     private val _state = MutableStateFlow(
@@ -74,6 +82,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var imageJob: Job? = null
     private var checksumJob: Job? = null
     private var flashJob: Job? = null
+    private var networkBootServer: NetworkBootServer? = null
+    private var directBootJob: Job? = null
+    private var stopDirectBootJob: Job? = null
     private val refreshMutex = Mutex()
     private val cancelRequested = AtomicBoolean(false)
     private val logIds = AtomicLong(0L)
@@ -443,15 +454,269 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setMode(mode: FlashMode) {
-        if (state.value.operation !is FlashOperationUi.Idle || state.value.mode == mode) return
+        if (state.value.operation !is FlashOperationUi.Idle || state.value.mode == mode ||
+            state.value.isStartingDirectBoot
+        ) {
+            return
+        }
         _state.update { it.copy(mode = mode) }
         addLog(
             LogLevel.INFO,
             when (mode) {
                 FlashMode.SINGLE_IMAGE -> "Write mode: Single image (raw image / hybrid ISO write)."
                 FlashMode.VENTOY -> "Write mode: Ventoy multi-ISO (Ventoy ${VentoyAssets.VERSION})."
+                FlashMode.PHONE_USB -> "Boot source: Phone USB drive (root-only USB gadget, experimental)."
+                FlashMode.NETWORK_BOOT -> "Boot source: Network boot (HTTP + iPXE, experimental)."
             },
         )
+        if (mode == FlashMode.NETWORK_BOOT) refreshNetworkAddresses()
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Direct-from-phone boot modes (experimental): root USB gadget and network boot server
+    // ---------------------------------------------------------------------------------------------
+
+    fun refreshNetworkAddresses() {
+        if (state.value.mode != FlashMode.NETWORK_BOOT || state.value.operation !is FlashOperationUi.Idle) return
+        viewModelScope.launch {
+            val addresses = withContext(Dispatchers.IO) { BootNetworkAddresses.localIpv4Addresses() }
+            if (state.value.mode == FlashMode.NETWORK_BOOT) {
+                _state.update { it.copy(networkAddresses = addresses) }
+            }
+        }
+    }
+
+    fun onDirectBootFileSelected(uri: Uri) {
+        val snapshot = state.value
+        if (snapshot.operation !is FlashOperationUi.Idle || !snapshot.mode.isDirectFromPhone || snapshot.isStartingDirectBoot) return
+        _state.update { it.copy(isLoadingDirectBootFile = true) }
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) {
+                imageRepo.persistReadPermission(uri)
+                runCatching { imageRepo.describeDocument(uri) }
+            }
+            val current = state.value
+            if (!current.mode.isDirectFromPhone || current.operation !is FlashOperationUi.Idle) {
+                _state.update { it.copy(isLoadingDirectBootFile = false) }
+                return@launch
+            }
+            val document = info.getOrNull()
+            if (document == null) {
+                val error = info.exceptionOrNull()?.message ?: "The provider didn't report the file's details."
+                _state.update { it.copy(isLoadingDirectBootFile = false) }
+                showMessage("Couldn't read the selected file.")
+                addLog(LogLevel.ERROR, "Couldn't read the file for ${current.mode.title}: $error")
+                return@launch
+            }
+            val lowerName = document.name.lowercase(Locale.ROOT)
+            if (!lowerName.endsWith(".iso") && !lowerName.endsWith(".img")) {
+                _state.update { it.copy(isLoadingDirectBootFile = false) }
+                showMessage("Choose an .iso or .img file for this mode.")
+                addLog(LogLevel.WARN, "Skipped ${document.name}: ${current.mode.title} accepts .iso or .img files only.")
+                return@launch
+            }
+            if (document.sizeBytes <= 0L) {
+                _state.update { it.copy(isLoadingDirectBootFile = false) }
+                showMessage("The selected file is empty.")
+                addLog(LogLevel.WARN, "Skipped ${document.name}: the file is empty.")
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    directBootFile = DirectBootFileUi(uri.toString(), document.name, document.sizeBytes),
+                    isLoadingDirectBootFile = false,
+                )
+            }
+            addLog(
+                LogLevel.INFO,
+                "Selected ${document.name} (${Formatters.bytes(document.sizeBytes)}) for ${current.mode.title}.",
+            )
+        }
+    }
+
+    fun clearDirectBootFile() {
+        if (state.value.operation !is FlashOperationUi.Idle || state.value.isStartingDirectBoot) return
+        val removed = state.value.directBootFile ?: return
+        _state.update { it.copy(directBootFile = null) }
+        addLog(LogLevel.INFO, "Removed ${removed.name} from the ${state.value.mode.title} file selection.")
+    }
+
+    fun checkPhoneUsbSupport() {
+        val snapshot = state.value
+        if (snapshot.mode != FlashMode.PHONE_USB || snapshot.operation !is FlashOperationUi.Idle ||
+            snapshot.isStartingDirectBoot || snapshot.phoneUsbCheck is PhoneUsbCheckUi.Checking
+        ) {
+            return
+        }
+        _state.update { it.copy(phoneUsbCheck = PhoneUsbCheckUi.Checking) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { phoneUsbGadget.checkSupport() }.getOrElse {
+                    PhoneUsbSupport.Unsupported("USB gadget check failed", it.message)
+                }
+            }
+            _state.update { it.copy(phoneUsbCheck = PhoneUsbCheckUi.Done(result)) }
+            when (result) {
+                is PhoneUsbSupport.Supported -> addLog(
+                    LogLevel.SUCCESS,
+                    "Phone USB support ready: ${result.capabilities.udc}, ConfigFS mass storage" +
+                        if (result.capabilities.hasFunctionFs) " and FunctionFS are available." else " is available.",
+                )
+                is PhoneUsbSupport.Unsupported -> addLog(
+                    LogLevel.WARN,
+                    "Phone USB drive isn't available: ${result.reason}. ${result.detail.orEmpty()}",
+                )
+            }
+        }
+    }
+
+    fun startDirectBoot() {
+        val snapshot = state.value
+        if (snapshot.operation !is FlashOperationUi.Idle || !snapshot.mode.isDirectFromPhone || snapshot.isStartingDirectBoot) return
+        val blocker = directBootBlocker(snapshot)
+        if (blocker != null) {
+            showMessage(blocker)
+            return
+        }
+        val file = snapshot.directBootFile ?: return
+        _state.update { it.copy(isStartingDirectBoot = true) }
+        when (snapshot.mode) {
+            FlashMode.PHONE_USB -> startPhoneUsb(file)
+            FlashMode.NETWORK_BOOT -> startNetworkBoot(file)
+            else -> {
+                _state.update { it.copy(isStartingDirectBoot = false) }
+            }
+        }
+    }
+
+    private fun startPhoneUsb(file: DirectBootFileUi) {
+        directBootJob = viewModelScope.launch {
+            val uri = Uri.parse(file.uriString)
+            val result = withContext(Dispatchers.IO) {
+                phoneUsbGadget.start(uri, file.name, cdrom = file.isIso)
+            }
+            when (result) {
+                is PhoneUsbStartResult.Started -> {
+                    _state.update {
+                        it.copy(
+                            isStartingDirectBoot = false,
+                            operation = FlashOperationUi.ActivePhoneUsb(
+                                fileName = result.fileName,
+                                fileSizeBytes = file.sizeBytes,
+                                cdrom = result.cdrom,
+                                gadgetPath = result.gadgetPath,
+                                udc = result.udc,
+                            ),
+                        )
+                    }
+                    addLog(
+                        LogLevel.SUCCESS,
+                        "Phone USB drive active: ${file.name} (${Formatters.bytes(file.sizeBytes)}) as " +
+                            (if (result.cdrom) "virtual USB CD-ROM" else "virtual USB disk") + " on ${result.udc}.",
+                    )
+                }
+                is PhoneUsbStartResult.Failed -> {
+                    _state.update { it.copy(isStartingDirectBoot = false) }
+                    addLog(
+                        LogLevel.ERROR,
+                        "Phone USB drive couldn't start: ${result.message}. ${result.detail.orEmpty()}",
+                    )
+                    showMessage(result.message)
+                }
+            }
+        }
+    }
+
+    private fun startNetworkBoot(file: DirectBootFileUi) {
+        directBootJob = viewModelScope.launch {
+            val addresses = withContext(Dispatchers.IO) { BootNetworkAddresses.localIpv4Addresses() }
+            if (addresses.isEmpty()) {
+                _state.update { it.copy(isStartingDirectBoot = false, networkAddresses = emptyList()) }
+                showMessage("Connect the phone to Wi-Fi or turn on a Wi-Fi hotspot first.")
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val assets = loadIpxeAssets()
+                    val source = ContentBootFileSource(
+                        resolver = getApplication<Application>().contentResolver,
+                        uri = Uri.parse(file.uriString),
+                        name = file.name,
+                        sizeBytes = file.sizeBytes,
+                    )
+                    val server = NetworkBootServer(source, assetLoader = { path -> assets[path] })
+                    val port = server.start()
+                    server to port
+                }
+            }
+            val started = result.getOrNull()
+            if (started == null) {
+                val error = result.exceptionOrNull()
+                _state.update { it.copy(isStartingDirectBoot = false, networkAddresses = addresses) }
+                val detail = error?.message ?: error?.javaClass?.simpleName ?: "unknown error"
+                addLog(LogLevel.ERROR, "Couldn't start the network boot server: $detail")
+                showMessage("Couldn't start the network boot server. See the activity log.")
+            } else {
+                val (server, port) = started
+                networkBootServer = server
+                _state.update {
+                    it.copy(
+                        isStartingDirectBoot = false,
+                        networkAddresses = addresses,
+                        operation = FlashOperationUi.ActiveNetworkBoot(
+                            fileName = file.name,
+                            fileSizeBytes = file.sizeBytes,
+                            addresses = addresses,
+                            port = port,
+                        ),
+                    )
+                }
+                addLog(
+                    LogLevel.SUCCESS,
+                    "Network boot server started on port $port (${addresses.joinToString(", ")}), " +
+                        "serving ${file.name} (${Formatters.bytes(file.sizeBytes)}) over HTTP/iPXE.",
+                )
+            }
+        }
+    }
+
+    private fun loadIpxeAssets(): Map<String, ByteArray> {
+        val assets = getApplication<Application>().assets
+        return NetworkBootServer.ASSET_ROUTES.values.distinct().associateWith { path ->
+            assets.open("ipxe/$path").use { it.readBytes() }
+        }
+    }
+
+    fun stopDirectBoot() {
+        val operation = state.value.operation
+        if (operation !is FlashOperationUi.ActivePhoneUsb && operation !is FlashOperationUi.ActiveNetworkBoot) return
+        if (stopDirectBootJob?.isActive == true) return
+        stopDirectBootJob = viewModelScope.launch {
+            when (operation) {
+                is FlashOperationUi.ActiveNetworkBoot -> {
+                    withContext(Dispatchers.IO) { networkBootServer?.stop() }
+                    networkBootServer = null
+                    _state.update { it.copy(operation = FlashOperationUi.Idle) }
+                    addLog(LogLevel.INFO, "Network boot server stopped.")
+                    showMessage("Network boot stopped.")
+                }
+                is FlashOperationUi.ActivePhoneUsb -> {
+                    val result = withContext(Dispatchers.IO) { phoneUsbGadget.stop() }
+                    _state.update { it.copy(operation = FlashOperationUi.Idle) }
+                    when (result) {
+                        PhoneUsbStopResult.Stopped -> {
+                            addLog(LogLevel.INFO, "Phone USB drive stopped; normal USB functions requested.")
+                            showMessage("Phone USB drive stopped.")
+                        }
+                        is PhoneUsbStopResult.Failed -> {
+                            addLog(LogLevel.ERROR, "${result.message}. ${result.detail.orEmpty()}")
+                            showMessage("Phone USB stopped with a warning. See the activity log or reboot if USB is missing.")
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
     }
 
     fun setVentoyStyle(style: VentoyPartitionStyle) {
@@ -522,6 +787,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startFlash() {
         val snapshot = state.value
         if (snapshot.operation !is FlashOperationUi.Idle) return
+        if (snapshot.mode.isDirectFromPhone) return
         if (refreshJob?.isActive == true || refreshMutex.isLocked) {
             showMessage("Still scanning for drives. Try again in a moment.")
             return
@@ -1144,6 +1410,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshJob?.cancel()
         imageJob?.cancel()
         checksumJob?.cancel()
+        directBootJob?.cancel()
+        stopDirectBootJob?.cancel()
+        runCatching { networkBootServer?.stop() }
+        networkBootServer = null
+        runCatching { phoneUsbGadget.stop() }
         usbRepo.unregisterReceiver(permissionReceiver)
         usbRepo.unregisterReceiver(usbEventReceiver)
         super.onCleared()
